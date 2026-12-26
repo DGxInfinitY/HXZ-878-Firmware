@@ -675,8 +675,8 @@
 0807b806 i2c_read_byte
 0807b872 i2c_0x20_read
 0807b8e0 i2c_0x20_write
-0807b94c i2c_0x3a_read_reg
-0807b9e8 i2c_0x3a_write_reg
+0807b94c accel_read_reg
+0807b9e8 accel_write_reg
 0807bb12 adc_dma_init_pc0_audio_pc1_batt
 0807bdd2 battery_monitor_step
 0807c2c0 EXTI0_IRQHandler
@@ -688,6 +688,10 @@
 0807c5a4 USART2_IRQHandler
 0807c5e0 iwdg_arm_reset
 0807c770 RTC_IRQHandler
+0807c9ea accel_poll_tilt
+0807ca36 accel_detect
+0807ca76 accel_init
+0807cb4c accel_shutdown
 0807ccc8 backlight_off
 0807cce4 backlight_on
 0807d14a pc_write_codeplug_block

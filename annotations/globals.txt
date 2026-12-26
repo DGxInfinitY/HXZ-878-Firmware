@@ -282,3 +282,5 @@
 20001177 sct_pc_passthrough     u8     # boot key combo: raw USB <-> SCT3258 bridge, loader variant 1
 200011F8 sct_param_dirty        u32[2] # sct_param_set dirty bits, flushed by sct_param_flush
 200011F0 sct_keyparam_dirty     u32[2] # sct_keyparam_set dirty bits, flushed by sct_keyparam_flush
+2000107E accel_present          u8     # MMA8653FC WHO_AM_I (reg 0x0D) read 0x5A at boot
+2000082D gps_module_type        u8     # 0 = MTK ($PMTK), 1 = CASIC ($PCAS), 2 = $CFGSYS/$CFGMSG family; set by gps_task_step from the module greeting
