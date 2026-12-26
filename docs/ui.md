@@ -163,7 +163,7 @@ which decompresses Keil's `__scatterload` RW image.
 | 0x14 | BT UART↔USB passthrough | |
 | 0x1E / 0x1F | "Program Error" / "Flash Error" | |
 | 0x20, 0x21, 0x23–0x26 | Record USB, PC RECORD, PC MODE / READ / WRITE, "Copying Data" | |
-| 0x27 / 0x28 | TEST MODE / TEST STANDARD / TEST BHT (factory) | |
+| 0x27 / 0x28 | TEST MODE / TEST STANDARD / TEST BHT: `docs/factory_test.md` | |
 
 ## 7. Keys (0x200001B0)
 
@@ -171,8 +171,8 @@ The key codes below come from how `ui_key_handler` uses them:
 
 | code | key |
 |---|---|
-| 1–10 | digits; 10 is probably "0" |
-| 0x0B / 0x0C | probably `*` / `#` |
+| 1–10 | digit + 1: 1 = "0", 2 = "1" … 10 = "9" |
+| 0x0B / 0x0C | `*` / `#` |
 | 0x0D | Menu / OK (confirmed on hardware; the first key after idle only wakes the backlight) |
 | 0x0E | Exit / Back |
 | 0x0F / 0x10 | Up / Down (confirmed on hardware) |

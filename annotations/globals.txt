@@ -106,7 +106,7 @@
 # --- ADC / audio (adc_dma_init_pc0_audio_pc1_batt: ADC1 ch10/11/12 -> DMA1 ch1 circular)
 20001048 adc_pc0_rx_audio       u16    # RX audio (pre-squelch), 12-bit
 2000104A adc_pc1_battery        u16
-2000104C adc_pc2_unknown        u16
+2000104C adc_pc2_volume_knob    u16    # volume knob; battery_monitor_step averages it and turns it into the volume level
 20000178 tim6_audio_mode        u8     # 1 tone sampling, 2 9.02 kHz 8-bit capture, 3 11.2 kHz zero-cross periods
 200027A0 audio_sample8_buf      -
 2000240A audio_zc_periods       u8[32]
@@ -284,3 +284,18 @@
 200011F0 sct_keyparam_dirty     u32[2] # sct_keyparam_set dirty bits, flushed by sct_keyparam_flush
 2000107E accel_present          u8     # MMA8653FC WHO_AM_I (reg 0x0D) read 0x5A at boot
 2000082D gps_module_type        u8     # 0 = MTK ($PMTK), 1 = CASIC ($PCAS), 2 = $CFGSYS/$CFGMSG family; set by gps_task_step from the module greeting
+20000EF4 bt_headset_connected   u8     # set/cleared by FUN_080749c6 from the BT board's peer-address line; 1 makes speaker_amp_on drive PA7 low (unless radio_settings[0xB3])
+20000069 rx_audio_open          u8     # rx_audio_route_update's verdict (analog + DMR): 1 = received audio should reach the speaker
+20000974 led_disabled           u8     # !=0: led_green_set / led_blue_set / led_red_set keep their pin low (key_pf_dim_shut)
+2000103F led_green_on           u8     # last state set by led_green_set (PE3)
+2000103E led_blue_on            u8     # last state set by led_blue_set (PE4)
+20001040 led_red_on             u8     # last state set by led_red_set (PE5); 1 even while led_disabled
+20001014 power_deadman_10ms     u16    # reloaded to 1000 (10 s) by power_switch_poll (p14); TIM7_IRQHandler counts it down and at 0, if PA0 is high (switch off), drops PC3 (power-hold latch)
+2000107D accel_int_pending      u8     # set by EXTI9_5_IRQHandler (PA9, accelerometer INT); accel_poll_tilt clears it
+20000D9B factory_test_mode      u8     # 1 = factory test mode (docs/factory_test.md)
+20000D9D test_step_digit        u8     # knob step in test mode = 10^n
+20000DAC test_standard_kind     u8     # 0 normal, 1 PTT+Menu (DIGIU TEST), 2 PTT+Exit (DIGIU BER)
+20000DEC bt_board_binary        u8     # 1 = board answered bt_probe; recordings use the 10-slot layout
+20000E04 record_count           u32
+20000DF0 record_ring_pos        u32    # NAND address of the next recording
+20009F14 cal_data               -      # RAM copy of calibration block 0x2F60000 starts here (docs/nand.md)

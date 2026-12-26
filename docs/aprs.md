@@ -73,10 +73,10 @@ counters (0x20000FE4–FEA).
 
 ## Board detection and UI gating
 
-`main` → `bt_board_probe` 0x0807455A: power on the module (PE15), UART4 at **115200**, send
+`main` → `bt_board_probe` 0x0807455A: with the module powered (PA1, `docs/pinout.md`), UART4 at **115200**, send
 `AT+VER?` up to 5 times. Any reply sets `bt_module_ok`. A version reply that starts with `APRS`
-sets `aprs_board_present` and stores the `Vxxx` version for "Aprs Bord Ver". No reply turns PE15
-off. `main` then calls `bt_probe` (binary-protocol module, UART4 at 9600).
+sets `aprs_board_present` and stores the `Vxxx` version for "Aprs Bord Ver". No reply sets
+PE15 low. `main` then calls `bt_probe` (binary-protocol module, UART4 at 9600).
 
 When `aprs_board_present == 0`:
 - APRS top menu (`menu_L2_show` + remap 0x080461E8): **Ana APRS Info** is hidden.

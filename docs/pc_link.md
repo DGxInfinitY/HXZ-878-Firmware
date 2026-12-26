@@ -83,6 +83,8 @@ Request layout in `g_2000D5A8`: `'R'(0x52)` + 4-byte **big-endian** address (`pc
   `DAT_08080A8C` region (`pc_factory_select_bank` 0x0807F52E).
 - Reply: `'W'(0x57)` + echoed 4-byte addr + len + `len` data bytes + 1-byte checksum (8-bit **sum**, not XOR,
   of bytes 1..n) + trailing `0x06`. Reply length `g_200010CA = len + 8`.
+- **If the 128 KB block at that address isn't the current one of its A/B pair, the reply comes from address
+  + 0x20000** (and so does everything below 0x800000): `docs/nand.md`.
 - **No address bound on reads** — any 32-bit address is accepted, so the whole SPI flash is
   dumpable. (The write path `W`/code 0xD requires addr ≥ 0x800000; `H`/code 0x28 writes the SPI-flash
   factory block 0x2FA0000..0x2FC0000 only.)

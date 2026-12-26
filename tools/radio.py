@@ -12,7 +12,7 @@ Debug-patch commands (firmware built by patches/mkpatch_debug.py; work in normal
   radio.py peek ADDR [LEN]          memory read (RAM / flash / peripherals), hexdump
   radio.py poke ADDR HEX --yes      RAM write (0x20000000-0x20018000 only unless --any)
   radio.py call FN [A0..A3] --yes   call a Thumb function, print r0/r1
-  radio.py key CODE [CODE..]        inject key codes (0x0D Menu, 0x0E Exit, 0x0F/0x10 Up/Down, 1-10 digits)
+  radio.py key CODE [CODE..]        inject key codes (0x0D Menu, 0x0E Exit, 0x0F/0x10 Up/Down, digit + 1)
   radio.py screen                   print screen ID / menu node / path
   radio.py mods                     list the mods installed in the mod area (patches/modbuild.py images)
 ADDR/FN may be a name from annotations/. Addresses are D878UV ones (as in annotations/): on a D878UVII the
