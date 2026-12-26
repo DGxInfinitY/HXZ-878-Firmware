@@ -299,3 +299,22 @@
 20000E04 record_count           u32
 20000DF0 record_ring_pos        u32    # NAND address of the next recording
 20009F14 cal_data               -      # RAM copy of calibration block 0x2F60000 starts here (docs/nand.md)
+200011AC dmr_wake_only          u8     # 1 = the BS activation CSBK is not followed by the pending call (dmr_repeater_wake_send sets it around its burst)
+20001205 dmr_tx_pending_type    u8     # call type parked while the wake-up CSBK (type 0x0D) goes out; the TX state machine resumes it once the repeater is in sync, unless dmr_wake_only
+20012640 dmr_call_type          u8     # current baseband call type: 2 voice, 0x0D BS activation CSBK (CSBKO 0x38 to 0xFFFFFF), 0x0F terminator
+2000120D dmr_bs_synced          u8     # 1 = verified repeater downlink slot sync (SLOT_FOUND); dmr_repeater_synced also wants the channel's colour code
+2000FA18 dmr_own_id_bcd         u8[4]  # this radio's DMR ID, BCD; converted to dmr_own_id_be24 when the parameter is flushed, so the two can disagree until then
+2000FA14 dmr_called_id_bcd      u8[4]  # called ID (contact), BCD
+2000FA11 dmr_cc_tx              u8     # TX colour code, from channel record +0x43 (separate from RX: a record with 0 here transmits CC 0); sent by sct_set_dmr_cc
+2000FA0E dmr_cc_rx              u8     # RX colour code, from channel record +0x20
+2000FA48 dmr_repeater_mode      u8     # 1 = repeater mode: record +0x34 b1 clear, TX offset direction set (+8 b7:6), no talkaround; only then does TX wake the repeater first
+200128D0 sct_tx_queue           u8[100] # ring of frame types to send (sct_tx_queue_push / _step): 0x0D wake-up CSBK, 0x0C preamble CSBK, 0x0E voice LC header, 0x0F terminator
+2000120C sct_tx_queue_wr        u8     # sct_tx_queue write index
+2000120B sct_tx_queue_rd        u8     # sct_tx_queue read index
+20007AEC contact_rec_a          u8[100] # side A contact (talkgroup record): +0 call type (0 private, 1 group), +0x23 ID BCD; read by dmr_called_id_from_contact
+20007B50 contact_rec_b          u8[100] # side B contact, same layout
+20012641 dmr_peer_id_bcd        u8[4]  # ID of the other party in the current call, BCD (TX: copy of dmr_called_id_bcd)
+2001263C dmr_link_state         u8     # 0 idle, 1 receiving, 2 transmitting, 0x44 resetting
+2000FA47 dmr_slot               u8     # 1 / 2, from channel record +0x21 b0
+2000FA46 dmr_called_kind        u8     # 0xFF private, 0xFE group
+2000090C popup_id               u8     # popup on screen, 0 = none (ui_popup_show arg): 0x32 repeater not found, 0x44 / 0x12 / 0x40 / 0x11 PTT refused (see ptt_press)

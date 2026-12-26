@@ -504,6 +504,7 @@
 08059ab8 menu_open
 0805a2d4 power_switch_poll_boot
 0805a382 dualwatch_enabled
+0805c0fc dmr_repeater_wake_retry
 0805c7cc dmr_mbox_wait
 0805c7ee task_p11_event_handler
 0805d6d0 event_task_create
@@ -558,6 +559,7 @@
 080641f4 scan_step_delay
 080641fe scan_start
 0806456c scan_mem_step
+08064c66 dmr_repeater_wake_send
 08065594 scan_stop
 080656d6 scan_vfo_step
 08065c86 scan_tick
@@ -577,6 +579,9 @@
 080691f4 evt_forward_to_p11
 080699e0 dmr_bb_cmd_remove
 08069a44 dmr_bb_cmd_queued
+08069d20 dmr_repeater_sync_wait
+08069ec2 dmr_repeater_check
+08069f2e dmr_repeater_check_poll
 0806a11c identity_u8
 0806a11e test_item_apply
 0806a9fa factory_test_mode_enter
@@ -757,6 +762,7 @@
 080824cc hpi_write_buf
 0808287c chan_is_digital
 080829be sct_key_push_active
+08082b5a dmr_called_id_from_contact
 0808311c dmr_freq_cal_send
 08084200 sct_key_provision_all
 08084466 sct_key_init
@@ -766,6 +772,7 @@
 08084c5e sct_lock
 08084c7e sct_unlock
 08084e20 dmr_bb_wait_idle
+080855c4 dmr_repeater_synced
 0808567a sct_enc_refresh_on_call
 08085748 swap_u16
 08085756 sct_rx_field_dispatch
@@ -924,6 +931,7 @@
 0808cc46 sct_scrambler_set
 0808cc96 sct_tx_queue_push
 0808cd9c sct_dmr_call_option_send
+0808d13a dmr_csbk_tx
 0808dc10 dmr_data_tx_segment
 0808dda4 dmr_data_tx_frame
 0808df4c sct_tx_queue_step
