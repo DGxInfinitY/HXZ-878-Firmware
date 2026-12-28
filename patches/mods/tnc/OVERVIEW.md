@@ -3,7 +3,7 @@ KISS TNC on the USB port; AFSK1200 RX via `aprs_rx.c`, TX through the stock APRS
 
 ## Structure
 - `#include`s `../aprs_rx/aprs_rx.c` through its `APRS_DEMOD_ON` / `APRS_ON_FRAME` override points; `MAXF` raised to 332 (full-length AX.25). So it shares aprs_rx's hooks: either/or with `aprs_rx` and `capture`, chains with `ais`.
-- RAM 2624 B. Mod RAM survives warm resets (`flash.py reset`); detect a reboot as `OSTime` going backwards.
+- RAM 2624 B; 744 B with the APRS board (`RAM_HW_APRS`: no demodulator). Mod RAM survives warm resets (`flash.py reset`); detect a reboot as `OSTime` going backwards.
 
 ## Hooks
 | Site | Call replaced | Purpose |

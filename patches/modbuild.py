@@ -8,7 +8,7 @@
 by patches/model.py (hook sites, firmware symbols, stock RAM end); emulation tests run on the UVII image.
 --hw-aprs / --no-hw-aprs: the radio has the APRS board (default: yes on the UVII, no on the UV; a few
 UVs have it too). With it, hooks marked sw_aprs=True are left out, sources see HW_APRS=1, a mod with
-HW_APRS_REFUSE is refused, and the output directory gets "_hwaprs"/"_swaprs" when that isn't the model's default.
+HW_APRS_REFUSE is refused, RAM_HW_APRS (if a mod has it) replaces RAM, and the output directory gets "_hwaprs"/"_swaprs" when that isn't the model's default.
 
 Baseline: out/D878UV_V4.00_bandunlock_r1_dbg2 (patches/mkpatch_bandunlock.py uv, then
 patches/mkpatch_debug.py; for the UVII both with uvii); those two stay in place in dead library code and are always present.
@@ -190,6 +190,8 @@ def main():
     for m in mods:                                   # hook sites: UV in mod.py, this model's from here on
         if hw_aprs and getattr(m, "HW_APRS_REFUSE", None):
             sys.exit("%s: %s" % (m.NAME, m.HW_APRS_REFUSE))
+        if hw_aprs:
+            m.RAM = getattr(m, "RAM_HW_APRS", m.RAM)
         hooks = []
         for h in m.HOOKS:
             if hw_aprs and h.get("sw_aprs"):

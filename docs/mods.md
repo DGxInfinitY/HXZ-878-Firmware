@@ -32,7 +32,7 @@ area, but nothing calls it.
 
 ```
 patches/mods/<name>/
-  mod.py      NAME, VERSION, RAM (bytes), optional RAM_BOOT (bytes), SOURCES (one .c file), HOOKS, test()
+  mod.py      NAME, VERSION, RAM (bytes), optional RAM_HW_APRS (RAM for --hw-aprs builds), optional RAM_BOOT (bytes), SOURCES (one .c file), HOOKS, test()
   <name>.c    the code; #include "fw.h"
 ```
 

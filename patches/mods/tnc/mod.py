@@ -12,6 +12,7 @@ _spec.loader.exec_module(APRS)
 NAME = "tnc"
 VERSION = 1
 RAM = 2624
+RAM_HW_APRS = 744                               # APRS board: no demodulator state
 SOURCES = ["tnc.c"]
 HOOKS = APRS.HOOKS + [
     dict(site=0x08081158, orig="17f054f9", asm="bl {tnc_rx_arm}",
