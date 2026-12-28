@@ -67,9 +67,10 @@ _Static_assert(SCOPE_ID <= 0x22 && SCOPE_ID != 0x13 && SCOPE_ID != 0x21, "screen
 #define SEP_Y      45
 #define FT_Y       112
 #define FINAL_SPAN 400000u       /* 10 Hz units (4 MHz): <= 25 kHz per column = finest level */
-#define SLOT       2500u         /* 25 kHz sub-slot at coarse levels */
+#define SLOT       1250u         /* widest step between measured frequencies: the 12.5 kHz RX filter */
+#define ROT        7u            /* slot rotation stride per sweep (prime; the slot count is never a multiple) */
 #define STEP_TUNE  1250u         /* tune rounding: 12.5 kHz */
-#define DECAY      2             /* dB per sweep, peak hold at coarse levels */
+#define DECAY      2             /* dB per sweep, peak hold where a step rotates through slots */
 #define POST_BIT   0x40000000u   /* app_event_post bit for "scope changed" */
 #define MAGIC      0x31706353u   /* "Scp1" */
 
@@ -484,8 +485,9 @@ static void finish_row(void)
     app_event_post(POST_BIT);
 }
 
-/* One column of the current sweep. Coarse levels sample a different 25 kHz slot of each column
- * every sweep and hold peaks, so steady stations fill in and stay; the finest level is direct. */
+/* One step of the current sweep. A step wider than the RX filter is split into slots of at most 12.5 kHz;
+ * each sweep measures another one and peaks are held, so nothing falls between the measured frequencies
+ * and steady stations fill in and stay. Steps within the filter are measured directly. */
 void scope_scan_step(void)
 {
     uint32_t g = S->gen;
@@ -500,14 +502,15 @@ void scope_scan_step(void)
         }                                         /* speed only: nothing to do, rows are full width */
     }
     if (!S->acquired) acquire();
-    uint32_t q = S->quick, st = q ? QUICK : 1u << S->speed, c = S->col, colw = S->span / COLS, k = colw * st / SLOT;
-    uint32_t f;
-    if (S->span <= FINAL_SPAN || k <= 1) f = S->start + (S->span * (2 * c + st)) / (2 * COLS);
-    else f = S->start + c * colw + ((S->rows_done * 7 + c / st) % k) * SLOT + SLOT / 2;
+    uint32_t q = S->quick, st = q ? QUICK : 1u << S->speed, c = S->col, w = S->span * st / COLS;
+    uint32_t n = (w + SLOT - 1) / SLOT;
+    if (n % ROT == 0) n++;                        /* else the rotation would visit only every 7th slot */
+    uint32_t f = S->start + S->span * c / COLS + w * (2 * ((S->rows_done * ROT + c / st) % n) + 1) / (2 * n);
     uint32_t db = measure(f);
     if (S->gen != g) return;                      /* zoomed / speed changed meanwhile: drop */
     uint32_t v = db;
-    if (S->span > FINAL_SPAN) {                   /* coarse: peak hold with decay */
+    if (S->span > FINAL_SPAN || (n > 1 && S->rows_done)) {   /* peak hold with decay; at the finest level the
+                                                     first sweep replaces the blocky zoom/quick picture */
         uint32_t p = S->cur[c] > DECAY ? S->cur[c] - DECAY : 0;
         v = db > p ? db : p;
     } else if (!db) {

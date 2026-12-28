@@ -63,6 +63,21 @@ def bcd(f):
     return bytes(int(s[i:i + 2], 16) for i in range(0, 8, 2))
 
 
+def coverage_gap(e, S, fw, call, log, lo, hi, lvl, sp):
+    """Widest gap (10 Hz units) between the frequencies tuned in one full slot rotation of a view."""
+    span, st_ = (hi - lo) >> (3 * lvl), 1 << sp
+    start = lo + (hi - lo - span) // 2
+    e.w8(S + O_ACQ, 1); e.w8(S + O_DIV, 6 if lo < 20000000 else 4 if lo < 30000000 else 2)
+    e.w32(S + O_START, start); e.w32(S + O_SPAN, span); e.w32(S + O_LO, lo); e.w32(S + O_HI, hi)
+    e.w8(S + O_SPEED, sp); e.w8(S + O_QUICK, 0); e.w32(S + O_GEN, e.r32(S + O_GEN) + 1)
+    log["word"].clear()
+    n = -(-(span * st_ // 160) // 1250)
+    for _ in range((n + (n % 7 == 0)) * (160 // st_)):
+        call("scope_scan_step")
+    f = sorted(w * 100 / 16 for w in log["word"])
+    return max([2 * (f[0] - start), 2 * (start + span - f[-1])] + [b - a for a, b in zip(f, f[1:])])
+
+
 def test(e, m, fw):
     S, sy = m["ram"], m["syms"]
     RS = fw["radio_settings"]
@@ -80,7 +95,7 @@ def test(e, m, fw):
     e.w8(RS + 0x2C, 0); e.w8(RS + 0x15, 1); e.w8(RS + 0x2D, 1); e.w8(RS + 0x0B, 1)
 
     log = {k: [] for k in ("ukh", "render", "ptt", "wake", "post", "text", "reload", "apply", "cmd", "win",
-                           "task", "dly", "vhf", "uhf", "sem", "pwm", "vm", "prof")}
+                           "task", "dly", "vhf", "uhf", "sem", "pwm", "vm", "prof", "word")}
     chip = dict(word=0, wrong=0, regs={0x30: 0x7026, 0x5A: 0x0CDD, 0x33: 0x4495})   # main side: a 25 kHz channel
 
     def rd(e):
@@ -99,7 +114,9 @@ def test(e, m, fw):
         r, v = e.arg(0), e.arg(1)
         chip["regs"][r] = v
         if r == 0x29: chip["word"] = (v << 16) | (chip["word"] & 0xFFFF)
-        if r == 0x2A: chip["word"] = (chip["word"] & ~0xFFFF) | v
+        if r == 0x2A:
+            chip["word"] = (chip["word"] & ~0xFFFF) | v
+            log["word"].append(chip["word"])
 
     def cstr(a):
         b = e.read(a, 32)
@@ -366,4 +383,13 @@ def test(e, m, fw):
     assert st() == ST_STOP and e.r8(S + O_STANDBY) == 0 and log["render"] == [1]
     call("scope_service")
     assert st() == ST_IDLE and e.r8(fw["screen_id"]) == 7
-    return "Predicting selectable (short/long), passthrough, band select, speed keys, sweep + takeover + tracking filter, re-arm on stock profile reload, render, knob (+acceleration)/zoom/carrier, readback reject, exit/restore, tune (VFO / channel->VFO / V/M refused), PTT, stuck exit, screen loss"
+
+    # 10. coverage: over one slot rotation the measured frequencies leave no gap wider than the 12.5 kHz RX
+    # filter, edges included. All speeds at both zoom levels; the full bands run the same code but take
+    # up to 14000 measurements per rotation, too long for every build
+    worst = 0
+    for lo, hi in ((13100000, 17800000), (20000000, 28600000), (39300000, 57200000)):
+        for lvl, sp in [(l, s) for l in (2, 1) for s in range(4)]:
+            worst = max(worst, coverage_gap(e, S, fw, call, log, lo, hi, lvl, sp))
+    assert worst <= 1260, "gap of %.2f kHz between measured frequencies" % (worst / 100)
+    return "Predicting selectable (short/long), passthrough, band select, speed keys, sweep + takeover + tracking filter, re-arm on stock profile reload, render, knob (+acceleration)/zoom/carrier, readback reject, exit/restore, tune (VFO / channel->VFO / V/M refused), PTT, stuck exit, screen loss, no coverage gaps"

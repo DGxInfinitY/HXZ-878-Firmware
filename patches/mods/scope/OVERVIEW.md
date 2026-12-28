@@ -10,6 +10,8 @@ On-radio spectrum waterfall. User guide: `docs/mods.md`, `docs/features.md`. Gen
 - Live spectrum: each step widens `sp_lo..sp_hi` and sets `D_COLS`; the renderer is posted every POST_EVERY steps and draws just those columns (`draw_cols`). p12 preempts the scan task, never the reverse, so p12 consumes the range without locking; a torn update loses at most a column until the next full spectrum draw.
 - Exits (P1/Exit/tune/PTT) halt the task between measurements and restore in p10: `sides_reload_freqs` + `chan_apply` + `rf_cmd_post(1)`. A tune from channel mode runs stock `key_pf_vfo_mr` first and never writes a memory channel. A stock screen takeover makes the task restore itself.
 
+- Coverage: the RX filter is 12.5 kHz, so a step wider than that (any view, any speed) rotates through n = ceil(width / 12.5 kHz) slots, one per sweep, with peak hold. n must not be a multiple of the rotation stride 7, or only every 7th slot is ever visited. A carrier 6 kHz off the tuned frequency already reads 6-9 dB low, 12 kHz off it is gone. `coverage_gap` in `mod.py` checks it.
+
 ## Chip setup on open
 - Load `at1846_profile_analog` + `0x30[13:12]`=0 (a 25 kHz channel or a dual-watch peek's profile skews RSSI), `0x33`=0x44DD, averaging `0x5A[11:10]`=2.
 - The stock `0x5A` value is saved once in `acquire`; `chip_setup` never re-reads it (it would capture the scope's own averaging).
