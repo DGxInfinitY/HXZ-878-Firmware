@@ -179,6 +179,8 @@ MSK data instead (prop low nibble 4 with b7 set, n 1–48).
 - **No raw/no-FEC type.** Rate-1 (type 10, 24 B) is the least-coded but only follows a type-6 header.
 - **RX** reports as `30 77 cc 43 prop n data`, with prop b7 = slot 2, b6 = CRC error, b4 = voice LC,
   0x20/0xA0 = reverse channel.
+- **RX packets over 31 blocks are cut:** the data header's blocks-to-follow is masked with 0x1F (`dmr_rx_data_decode`),
+  so the CRC-32 check runs on the wrong block and reporting stops there. Seen live with 37 blocks.
 - **Flow control:** no immediate reply; `20 43` for voice is sent at once, for data when the burst is
   encoded. **Two payload buffers, an event ring of 9, no overflow check → keep at most 2 unacked
   frames.** `20 17 0A` when TX has drained.

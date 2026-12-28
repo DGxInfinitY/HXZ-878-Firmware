@@ -43,6 +43,11 @@ for model in uv uvii; do
 	check "mods $model: tnc ais scope knobmenu fastscan scanstay selfflash (each test emulated on the $model image)" \
 		"$PY" -I "$ROOT/patches/modbuild.py" --model $model tnc ais scope knobmenu fastscan scanstay selfflash
 done
+for model in uv uvii; do
+	check "mods $model: the same with dmrmodem" \
+		"$PY" -I "$ROOT/patches/modbuild.py" --model $model tnc ais scope knobmenu fastscan scanstay dmrmodem selfflash
+done
+check "dmrmodem.py: packets, texts, TCP filter, sending rules (host code)" "$PY" "$ROOT/tools/dmrmodem.py" selftest
 check "mods uv --hw-aprs: tnc on board frames (no demod hooks)" \
 	"$PY" -I "$ROOT/patches/modbuild.py" --hw-aprs tnc selfflash
 check "modbuild refuses aprs_rx on an APRS-board radio (UVII)" sh -c "'$PY' -I '$ROOT/patches/modbuild.py' --model uvii aprs_rx 2>&1 | grep -q 'APRS board'"

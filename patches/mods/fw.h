@@ -172,6 +172,28 @@ int  ptt_forbidden_other(void);
 void rf_cmd_apply_hi(uint32_t cmd);                /* TX side of the RF command task */
 void rf_cmd_apply_lo(uint32_t cmd);                /* RX side: reloads the channel's chip profile */
 
+/* --- DMR data calls (mods/dmrmodem/OVERVIEW.md) --- */
+extern volatile uint32_t sct_evt_mask;             /* baseband events pending; b6 = frame in sct_data_latched, b10 = chip wants a frame */
+extern volatile uint8_t  sct_data_latched[29];     /* last received burst: prop, length, payload */
+extern volatile uint8_t  sct_ev_dmr_cc;
+extern volatile uint8_t  dmr_call_type;            /* 4 = data */
+extern volatile uint8_t  dmr_data_tx_block;
+extern volatile uint8_t  dmr_tx_bursts;            /* TX slots after which EXTI0 unkeys a non-voice call */
+extern volatile uint8_t  dmr_link_state;           /* start of the 60-byte call status block */
+void sct_status_publish(volatile void *status);    /* call status -> MCU tasks and EXTI0 */
+extern volatile uint8_t  dmr_msg_call_kind, dmr_msg_retries, dmr_msg_group;
+void sct_data_frame_store(void);
+void sct_tx_queue_step(void);
+void dmr_data_tx_start(void);
+void dmr_tx_slot_setup(void);
+void sct_set_work_mode(const void *mode3);
+void sct_set_digc_data_frame(const void *frame);   /* prop, length, payload */
+uint32_t sct_op_dispatch(uint32_t op, uint32_t field, uint32_t bank, const void *data, uint32_t n);
+void dmr_rx_quiesce(void);
+void dmr_bb_wait_idle(void);
+void dmr_bb_cmd_enqueue(uint32_t op, uint32_t arg, uint32_t type, uint32_t extra);
+void evt_enqueue(uint32_t ev);                     /* -> p11 */
+
 /* --- uC/OS-II --- */
 extern void *volatile OSTCBPrioTbl[64];
 extern volatile uint32_t OSTime;                   /* 5 ms ticks since boot (also after a warm reset) */

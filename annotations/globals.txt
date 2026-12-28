@@ -318,3 +318,14 @@
 2000FA47 dmr_slot               u8     # 1 / 2, from channel record +0x21 b0
 2000FA46 dmr_called_kind        u8     # 0xFF private, 0xFE group
 2000090C popup_id               u8     # popup on screen, 0 = none (ui_popup_show arg): 0x32 repeater not found, 0x44 / 0x12 / 0x40 / 0x11 PTT refused (see ptt_press)
+2000FA4C dmr_data_fmt           u32    # outbound data format: b0 confirmed, b1-4 SAP, b5-6 rate (0 1/2, 1 3/4), b7-10 header format, b11 F; 0x1908 stock text, 0x19A9 confirmed
+2000FCE8 dmr_data_confirm_cfg   u8     # 1 = private data confirmed, rate 3/4 (dmr_data_fmt_from_cfg)
+2000FD14 dmr_sms_proto          u8     # 1 = IP/UDP 4007 text, 4 = UDP 5016; branches in dmr_data_ip_build
+20001257 dmr_data_tx_block      u8     # next block index of dmr_data_tx_segment; 0 through the preambles, so dmr_data_tx_buf can still be changed
+20000B89 dmr_msg_call_kind      u8     # data/service call started by the MCU: 0 none, 1 data (type 4), 2-6 service CSBKs; retries and the sent popup depend on it
+20000B43 dmr_msg_retries        u8     # resends left for an unanswered data call (dmr_msg_retry_poll); 0 = done at end of TX
+20000B3E dmr_msg_group          u8     # 1 = data call to a group (no answer expected)
+20012654 dmr_tx_bursts          u8     # bursts of this non-voice call, copied to the MCU by sct_status_publish: EXTI0 (TX slot gate) unkeys after this many slots
+20000D24 dmr_tx_slots_done      u8     # 1 = dmr_tx_bursts slots sent: unkey
+20001144 sct_data_cleanup_tmr   u16    # 10 ms ticks; 300 set by sct_data_cleanup_arm at data TX start and on received data headers (dmr_sms_proto 1/4); at 1 sct_data_cleanup_poll resets the receiver, even mid-packet
+20001266 dmr_data_tx_ident      u16    # IP identification counter of outgoing text packets and receipts; dmr_data_rx_verify wants a receipt to carry this - 1
