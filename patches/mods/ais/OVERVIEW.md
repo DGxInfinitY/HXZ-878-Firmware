@@ -12,7 +12,7 @@ AIS receive (ships only) shown through the stock APRS UI. User guide: `docs/feat
 - **TX blocked by mode, never by TX frequency** (a repeater offset moves TX off the AIS channel): checks `rx_freq_a`/`rx_freq_10hz` (sub PTT also `rx_freq_b`) via `ptt_forbidden*` hooks (stock refusal popup) + `rf_cmd_apply_hi` backstop.
 
 ## Performance
-- Mod flash is above 256 KB = ~2.8× slower (ISR: 804 cycles from RAM, 2231 from flash). ISR, `unframe` and `crc16` live in `.ramtext` (no calls out of it; the build test breaks the flash original to prove the RAM copy runs). `repair` runs from flash and calls `unframe` there.
+- ISR on the radio: mean ~590 cycles of 3125, max usually ~1600, seen 2100 (other interrupts included). **Keep all of it in RAM:** with only the filter loop there it averages 2100 and trips the overrun guard. Slow flash (above 256 KB) costs ~34 cycles per 8 bytes fetched, with ~32 bytes buffered (fitted): tight loops run fine, straight-line code ~12 cycles per instruction. Even with only the rare parts in flash (end of message, weak-bit list: −280 B) single interrupts reach 4200 cycles, over the 3125 budget. ISR, `unframe` and `crc16` live in `.ramtext` (no calls out of it; the build test breaks the flash original to prove the RAM copy runs). `repair` runs from flash and calls `unframe` there.
 - The ISR stops TIM6 itself on sustained overrun (else the radio locks up).
 - RAM 3424 B (16 ships, 3 bursts waiting shared by 4 phases, weak magnitudes /8). With `tnc` + `scope` it nearly fills the mod RAM pool.
 

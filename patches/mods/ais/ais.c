@@ -214,8 +214,13 @@ INLINE void demod_sample(void)
     st->li = (uint8_t)li;
     const int16_t *y = &st->line[li];       /* oldest of the last 33 */
     int32_t acc = BIAS;
-    for (uint32_t i = 0; i < 33; i++)
-        acc += st->wq[i] * y[i];
+    const int16_t *w = st->wq;
+    uint32_t a, b;
+    for (uint32_t i = 0; i < 16; i++) {     /* two taps per SMLAD; asm: clang splits unaligned loads into bytes */
+        __asm__ volatile("ldr %0, [%2], #4\n ldr %1, [%3], #4" : "=&r"(a), "=&r"(b), "+r"(w), "+r"(y) : : "memory");
+        acc = __builtin_arm_smlad((int32_t)a, (int32_t)b, acc);
+    }
+    acc += *w * *y;                         /* the 33rd */
     uint32_t mag = (uint32_t)(acc < 0 ? -acc : acc) >> 16;
     if (mag > 2047)
         mag = 2047;

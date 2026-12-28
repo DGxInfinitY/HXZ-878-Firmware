@@ -35,9 +35,9 @@ build "mods: baseline + aprs_rx" 1685f066c751b5d8bf9ee0e9c59a85890726560cb109449
 	"$ROOT/out/D878UV_V4.00_base+aprs_rx/D878UV_V4.00_base+aprs_rx.bin" "$PY" "$ROOT/patches/modbuild.py" aprs_rx
 build "mods: baseline + aprs_rx + scope" 39fc166a8d931eab2f9b11706205e0fac092ed3e3a8fc0983d966867499a0dd8 \
 	"$ROOT/out/D878UV_V4.00_base+aprs_rx+scope/D878UV_V4.00_base+aprs_rx+scope.bin" "$PY" "$ROOT/patches/modbuild.py" aprs_rx scope
-build "mods: baseline + ais" 70606a89af02ffad58531e75214f9276cf3bbe7fc6d5d56a7efb7bb6278894a0 \
+build "mods: baseline + ais" 182fb27e6dc1d4c4052cdf49e95abc4c6ebc232706626738c40f7add9b31f745 \
 	"$ROOT/out/D878UV_V4.00_base+ais/D878UV_V4.00_base+ais.bin" "$PY" "$ROOT/patches/modbuild.py" ais
-build "mods: baseline + tnc + ais + scope (chained hooks)" 50b65ab533f2545c5320c8ef96de9b588a16e0c5ac66a41af5f74b4d4c5d7502 \
+build "mods: baseline + tnc + ais + scope (chained hooks)" 10faaad8374ad8dc27dd3c6f823c800cc2d45567dc9dec318c38bc9c1ae3065d \
 	"$ROOT/out/D878UV_V4.00_base+tnc+ais+scope/D878UV_V4.00_base+tnc+ais+scope.bin" "$PY" "$ROOT/patches/modbuild.py" tnc ais scope
 for model in uv uvii; do
 	check "mods $model: tnc ais scope knobmenu fastscan scanstay selfflash (each test emulated on the $model image)" \
