@@ -30,10 +30,10 @@ AIS receive (ships only) shown through the stock APRS UI. User guide: `docs/feat
 - AIS mode pins the page-1 AGC table at max gain (0x00–0x0F = 0x3F44, 0x12 = E0EB, the stock wide-digital table) and, on 161.975/162.025 only, the filter PWM at 3600 (table gives ~3000, ~3 dB off peak). Stock profiles rewrite filter + page-1 0x07–0x12 on any load; the mod saves 0x00–0x06 on entry and writes them back on the first profile load outside AIS mode. S-meter reads high in AIS mode.
 - Trade-off: no AGC gain reduction → very strong bursts overload. A blended table (stock low-gain steps, max high-gain steps) would fix both ends.
 - Ceiling: well short of an RTL-SDR. FM discriminator audio needs ~12–15 dB quieting for GMSK (IQ decoders work at ~6 dB SNR), and only one channel is heard.
-- Measure sensitivity changes on a real antenna with a continuous signal: 7–15 kHz PC0 noise on an empty channel minus on the signal (`tools/ais_nfcmp.py`), then real AIS (`tools/ais_liveab.py`, `ais_soak.py`).
+- Measure sensitivity changes on a real antenna with a continuous signal: 7–15 kHz PC0 noise on an empty channel minus on the signal (`nfcmp.py`, in this directory), then real AIS (`liveab.py`, `soak.py`).
 - Soft mute 0x47 isn't rewritten by stock retunes: restore it by hand after experiments.
 
 ## Gotchas
 - **Don't poll the radio during reception:** chip-register reads over the debug channel in a loop drop decodes to zero. Read the mod's counters after the transmission.
-- Test tools: `tools/aistx.py` (HackRF ships on 145.650; refuses the AIS channels; transmits only with `--send`; `--error` trims the HackRF's offset), `tools/aiscap.py` (PC0 snapshots), `tools/aisprobe.py`/`aissweep.py` (register sweeps; these transmit).
+- Test tools: `tools/aistx.py` (HackRF ships on 145.650; refuses the AIS channels; transmits only with `--send`; `--error` trims the HackRF's offset), `tools/aiscap.py` (PC0 snapshots), `tools/aisprobe.py`/`aissweep.py` (register sweeps; these transmit). Host scripts touch the chip only inside `aiscap.Cap.bus()`.
 - PTT refusal verified only in emulation.

@@ -14,6 +14,7 @@ import struct
 import sys
 import time
 import wave
+from contextlib import contextmanager
 from pathlib import Path
 
 import ais
@@ -58,19 +59,32 @@ class Cap:
     def call(self, name, *args):
         return self.r.call(self.f[name], *args)[0]
 
-    def chip(self, fn, *args):
-        """AT1846S access under the firmware's bus semaphore."""
+    @contextmanager
+    def bus(self, page=0):
+        """Hold the firmware's AT1846S bus semaphore for several accesses, with register page `page`
+        selected (0x7F). Page 0 is always selected again before the semaphore is released."""
         sem = self.u32(BUS_SEM)
-        for _ in range(100):
+        for _ in range(200):
             if self.call("OSSemAccept", sem):
                 break
             time.sleep(0.01)
         else:
             raise IOError("AT1846S bus busy")
         try:
-            return self.call(fn, *args) & 0xFFFF
+            try:
+                if page:
+                    self.call("at1846_write_reg", 0x7F, page)
+                yield
+            finally:
+                if page:
+                    self.call("at1846_write_reg", 0x7F, 0)
         finally:
             self.call("OSSemPost", sem)
+
+    def chip(self, fn, *args):
+        """One AT1846S access under the bus semaphore."""
+        with self.bus():
+            return self.call(fn, *args) & 0xFFFF
 
     def retune(self):
         self.call("sides_reload_freqs")

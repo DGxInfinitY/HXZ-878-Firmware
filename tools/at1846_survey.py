@@ -28,23 +28,8 @@ class Survey:
     def burst(self, page, regs, reps):
         """{reg: [values]} read with 0x7F=page, one bus-lock hold."""
         c = self.c
-        sem = c.u32(C.BUS_SEM)
-        for _ in range(200):
-            if c.call("OSSemAccept", sem):
-                break
-            time.sleep(0.01)
-        else:
-            raise IOError("AT1846S bus busy")
-        try:
-            if page:
-                c.call("at1846_write_reg", 0x7F, page)
+        with c.bus(page):
             return {k: [c.call("at1846_read_reg", k) & 0xFFFF for _ in range(reps)] for k in regs}
-        finally:
-            try:
-                if page:
-                    c.call("at1846_write_reg", 0x7F, 0)
-            finally:
-                c.call("OSSemPost", sem)
 
     def page(self, page, reps):
         out = {}

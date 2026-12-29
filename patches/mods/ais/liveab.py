@@ -1,8 +1,9 @@
-"""ais_liveab.py ROUNDS SECONDS : live A/B on 161.975 (receive only): A = the mod's setup, B = mod + fixed
+"""liveab.py ROUNDS SECONDS : live A/B on 161.975 (receive only): A = the mod's setup, B = mod + fixed
 max-gain AGC table + tracking filter PWM 3600. Counts the mod's decoded bursts and shore-station (type 4)
-reports per block; reads the radio only at block switches. Run from tools/."""
+reports per block; reads the radio only at block switches."""
 import struct, sys, time
-sys.path.insert(0, ".")
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 import aiscap as C
 from radio import Radio
 
@@ -22,20 +23,8 @@ def ctr():
     return dict(bursts=b, t4=t4, frames=frames, repaired=rep)
 
 def page1(regs):
-    sem = c.u32(C.BUS_SEM)
-    for _ in range(200):
-        if c.call("OSSemAccept", sem): break
-        time.sleep(0.01)
-    else:
-        raise IOError("bus busy")
-    try:
-        c.call("at1846_write_reg", 0x7F, 1)
-        try:
-            for k, v in regs.items(): c.call("at1846_write_reg", k, v)
-        finally:
-            c.call("at1846_write_reg", 0x7F, 0)
-    finally:
-        c.call("OSSemPost", sem)
+    with c.bus(page=1):
+        for k, v in regs.items(): c.call("at1846_write_reg", k, v)
 
 rounds, secs = int(sys.argv[1]), float(sys.argv[2])
 c.w32(0x200003C4, F); c.w32(0x200003C8, F)

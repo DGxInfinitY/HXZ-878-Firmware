@@ -1,8 +1,9 @@
-"""ais_soak.py SECONDS [MHz] : passive check of the mod on real traffic (receive only). Tunes, reads the
+"""soak.py SECONDS [MHz] : passive check of the mod on real traffic (receive only). Tunes, reads the
 mod's counters, leaves the radio alone for SECONDS, reads them again plus the AGC table and filter PWM,
-then puts the radio back on its own channel. Run from tools/."""
+then puts the radio back on its own channel."""
 import struct, sys, time
-sys.path.insert(0, ".")
+from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tools"))
 import aiscap as C
 from radio import Radio
 r = Radio(); c = C.Cap(r)
@@ -18,19 +19,10 @@ def ctr():
                 reapplied=struct.unpack("<I", r.peek(base + 3400, 4))[0])
 
 def chipstate():
-    sem = c.u32(C.BUS_SEM)
-    for _ in range(200):
-        if c.call("OSSemAccept", sem): break
-        time.sleep(0.01)
-    else:
-        raise IOError("bus busy")
-    try:
+    with c.bus():
         p0 = [c.call("at1846_read_reg", k) & 0xFFFF for k in (0x30, 0x33, 0x58)]
-        c.call("at1846_write_reg", 0x7F, 1)
+    with c.bus(page=1):
         p1 = [c.call("at1846_read_reg", k) & 0xFFFF for k in range(0x10)]
-        c.call("at1846_write_reg", 0x7F, 0)
-    finally:
-        c.call("OSSemPost", sem)
     return p0, p1, struct.unpack("<I", r.peek(0x40000434, 4))[0]
 
 c.w32(0x200003C4, F); c.w32(0x200003C8, F)
