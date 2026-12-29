@@ -30,6 +30,9 @@ Just tell your AI agent to apply any (or all) of these included mods to your fir
 * **Fast Scan:** Memory and VFO scan run about 4–6× faster.
 * **Scan Stays Put:** Memory scan no longer reverts to starting channel when stopped. Scan is useful now.
 * **Knob Scroll for Menus:** Use the top channel knob to scroll menus just like the Up/Down keys.
+* **Finer Volume Control:** Up to 36 even volume steps instead of 15 lumpy ones.
+* **Battery Voltage:** Shows the actual voltage in the corner instead of the battery icon.
+* **DMR Data Modem:** Text messages and IP networking over DMR from your PC (`tools/dmrmodem.py`). Yes, web and IRC over DMR.
 
 **Bonus PC-driven toys** *(works with just the baseline debug firmware—nothing extra to flash)*:
 * `tools/scope.py` — Full waterfall right in your Linux terminal (a few seconds per sweep). It's no SDR, but it's free.
@@ -41,7 +44,7 @@ Just tell your AI agent to apply any (or all) of these included mods to your fir
 
 ### What You Need
 
-1. **Your AnyTone AT-D878UV** and the standard USB programming cable.
+1. **Your AnyTone AT-D878UV** and the standard USB programming cable. The D878UVII builds too, but the mods are untested on a real one.
 2. **A copy of the official AnyTone 4.00 firmware** (you provide your own stock file for your exact model).
 3. **A Linux PC** (native or WSL/VM with USB passthrough).
 4. **An AI coding agent** like **Claude Code** or **OpenAI Codex CLI** (use a good model).
@@ -68,7 +71,7 @@ The baseline debug firmware adds the hooks the agent uses to talk to the radio. 
 
 ### Where to Go Next
 
-* **[Features & Usage](docs/features.md):** How to operate the waterfall scope, fast scan, scan stop, knob menus, KISS TNC and AIS receiver on the radio.
+* **[Features & Usage](docs/features.md):** How to operate the waterfall scope, fast scan, scan stop, knob menus, volume control, battery voltage, KISS TNC and AIS receiver on the radio.
 * **[Setup & Internals](docs/setup.md):** Install steps, safety rules, and how the memory-hooking harness works
 
 ### License
