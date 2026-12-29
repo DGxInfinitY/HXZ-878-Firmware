@@ -27,11 +27,13 @@ def page1(regs):
         for k, v in regs.items(): c.call("at1846_write_reg", k, v)
 
 rounds, secs = int(sys.argv[1]), float(sys.argv[2])
-c.w32(0x200003C4, F); c.w32(0x200003C8, F)
-c.call("rf_freq_select_active"); c.call("rf_cmd_post", 1); time.sleep(1.0)
-assert c.u32(C.RX_FREQ) == F
+saved = {o: r.peek(C.SETTINGS + o, 1) for o in (0x0B, 0x2D)}
 tot = {"A": dict(bursts=0, t4=0, frames=0, repaired=0), "B": dict(bursts=0, t4=0, frames=0, repaired=0)}
 try:
+    for o in saved: r.poke(C.SETTINGS + o, b"\0", any_addr=True)    # power save, dual watch (RAM only)
+    c.w32(0x200003C4, F); c.w32(0x200003C8, F)
+    c.call("rf_freq_select_active"); c.call("rf_cmd_post", 1); time.sleep(1.0)
+    assert c.u32(C.RX_FREQ) == F
     for i in range(2 * rounds):
         name = "AB"[i % 2] if (i // 2) % 2 == 0 else "BA"[i % 2]
         c.call("rf_cmd_post", 1); time.sleep(0.6)          # clean stock + mod state
@@ -45,5 +47,6 @@ try:
     print("totals", tot, flush=True)
 finally:
     page1(STOCK)
+    for o, v in saved.items(): r.poke(C.SETTINGS + o, v, any_addr=True)
     c.retune()                                         # back to the radio's own channel
     print("restored to %.4f MHz" % (c.u32(C.RX_FREQ_A) / 1e5), flush=True)
