@@ -221,6 +221,8 @@ def parse_targets(argv):
 
 def main():
     args = sys.argv[1:]
+    if '-h' in args or '--help' in args:
+        sys.exit(__doc__)
     verbose = '-v' in args
     args = [a for a in args if a != '-v']
     r = Radio()

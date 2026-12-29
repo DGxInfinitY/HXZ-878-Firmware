@@ -6,3 +6,4 @@ unicorn==2.1.4
 pyserial==3.5
 xlrd==2.0.2
 cryptography==46.0.7
+numpy==2.2.6

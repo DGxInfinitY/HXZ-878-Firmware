@@ -38,25 +38,37 @@ def word_syms(w):
     return np.array([DIBIT2SYM[(w >> (46 - 2 * i)) & 3] for i in range(24)], float)
 
 
+def lowpass(taps, cutoff, fs):
+    h = np.sinc(2 * cutoff / fs * (np.arange(taps) - (taps - 1) / 2)) * np.hamming(taps)
+    return (h / h.sum()).astype(np.float32)
+
+
+class Decimator:
+    """FIR low-pass, then every `step`-th sample; keeps its state between chunks."""
+    def __init__(self, h, step):
+        self.h, self.step = h, step
+        self.tail = np.zeros(len(h) - 1, np.complex64)
+
+    def __call__(self, x):                      # len(x) must be a multiple of step, except in the last chunk
+        n = len(self.h)
+        x = np.concatenate([self.tail, x]).astype(np.complex64)
+        self.tail = x[len(x) - n + 1:]
+        return np.lib.stride_tricks.sliding_window_view(x, n)[::self.step] @ self.h
+
+
 def channelize(path, freq, center):
     """int8 IQ file -> complex baseband at 48 kHz around freq (chunked)."""
-    from scipy.signal import firwin, lfilter
     n = os.path.getsize(path) // 2
-    chunk = FS  # 1 s
-    # two stages: /20 (480 kHz) then /10 (48 kHz)
-    h1 = firwin(161, 100e3, fs=FS); h2 = firwin(161, 7.0e3, fs=FS / 20)
-    z1 = np.zeros(len(h1) - 1, complex); z2 = np.zeros(len(h2) - 1, complex)
+    chunk = FS // 10
+    d1 = Decimator(lowpass(161, 100e3, FS), 20)          # -> 480 kHz
+    d2 = Decimator(lowpass(161, 7.0e3, FS / 20), 10)     # -> 48 kHz
     w = -2j * np.pi * (freq - center) / FS
     out = []
     with open(path, "rb") as f:
         for start in range(0, n, chunk):
             raw = np.frombuffer(f.read(2 * chunk), np.int8).astype(np.float32)
             x = (raw[0::2] + 1j * raw[1::2]) / 128.0
-            x = x * np.exp(w * (start + np.arange(len(x))))
-            y, z1 = lfilter(h1, 1, x, zi=z1)
-            y = y[::20]
-            y, z2 = lfilter(h2, 1, y, zi=z2)
-            out.append(y[::10])
+            out.append(d2(d1(x * np.exp(w * (start + np.arange(len(x)))))))
     return np.concatenate(out)
 
 
