@@ -17,8 +17,8 @@ DMR/analog handhelds, from Linux:
   running radio) form the baseline; everything else is a **mod** written in C, with its own code,
   RAM, hooks and emulation test, placed in a dedicated area after the stock image
   (`patches/modbuild.py`, `docs/mods.md`).
-- **`tools/radio.py`**: talks to the radio over the programming cable: flash firmware, dump the
-  SPI NAND, and (with the debug patch) inspect and drive it live.
+- **`tools/radio.py`**: talks to the radio over the programming cable: dump the SPI NAND, and
+  (with the debug patch) inspect and drive it live. `tools/flash.py` flashes it.
 
 Written knowledge lives in `docs/`: the RAM debug channel (`debug_channel.md`), the PC/USB
 protocol (`pc_link.md`), the menu/UI engine (`ui.md`), the band-unlock patch (`patch.md`), mods
@@ -32,7 +32,7 @@ firmware (hardware, tasks, RF, DMR chip protocol), written for AI coding agents 
 ## Requirements
 
 - Linux, Python 3.10+, `curl`, `clang` (any recent version; compiles mods); `pdftotext` (poppler-utils) for the reference docs.
-- The stock firmware package (AnyTone D878UV V4.00, 2025-07-25), which you supply yourself: see `firmware/README.md`.
+- The stock firmware package (AnyTone D878UV V4.00, 2025-07-25), which is downloaded from the distributor or supplied by you: see `firmware/README.md`.
 - For radio work: the AnyTone USB programming cable, and read/write access to the serial device
   (see [Serial port access](#serial-port-access-linux) below).
 - For reverse engineering only: a **JDK 21** and `unzip`. `scripts/get_ghidra.sh` downloads the
@@ -44,8 +44,7 @@ firmware (hardware, tasks, RF, DMR chip protocol), written for AI coding agents 
 - Optional, for reverse engineering the **SCT3258 baseband** firmware (not the MCU): the vendor
   baseband update package (the "SCT_PORT" / "D8x8UV Base Band Update" distribution), which contains
   `SCT3258TD_UpdateFlash_v2_01_05NJ.hex` — our radio's version. Put the `.hex` in `vendor/sct3258/`
-  (git-ignored, copyrighted — never committed), `pip install -r requirements.txt` for the
-  `cryptography` dep, then `scripts/sct bootstrap && scripts/sct start`. Uses the ZSP400 processor
+  (git-ignored, copyrighted — never committed), then `scripts/sct bootstrap && scripts/sct start`. Uses the ZSP400 processor
   module in `ghidra_zsp/` (loaded from the repo, nothing installed into Ghidra). See `docs/sct3258/`.
 
 ## Serial port access (Linux)
@@ -101,11 +100,16 @@ gadgets. That's harmless.
 
 ## Setup
 
-Build, flash and debug (no Ghidra):
+```sh
+scripts/setup.sh          # build, flash and debug
+scripts/setup.sh --re     # the same, plus reverse engineering with Ghidra
+```
+
+Either can be run again at any time; it does only what's missing. The steps by hand:
 
 ```sh
 scripts/setup_venv.sh                      # .venv: capstone, keystone, unicorn, pyserial
-scripts/get_firmware.py ~/Downloads/D878UV*.zip   # -> firmware/, hash-checked
+scripts/get_firmware.py --download         # -> firmware/, hash-checked (or give it your .zip)
 .venv/bin/python -I patches/mkpatch_bandunlock.py uv   # baseline, step 1: band unlock
 .venv/bin/python -I patches/mkpatch_debug.py           # baseline, step 2: debug channel
 .venv/bin/python -I patches/modbuild.py tnc scope knobmenu selfflash   # baseline + mods
@@ -224,7 +228,7 @@ annotations/     names.txt, globals.txt  (shared RE knowledge)
 docs/            debug_channel.md, pc_link.md, ui.md, rf.md, pinout.md, nand.md, factory_test.md, patch.md, stdperiph_order.txt; docs/ref/ = fetched datasheets (ignored)
 ghidra_scripts/  Java scripts: bootstrap pipeline + utilities
 patches/         patch builders (+ signature/reference-safety helpers)
-scripts/         setup_venv, get_firmware, fetch_refs, bootstrap, ghidractl/ghidra_serve, selftest
+scripts/         setup (runs the others), setup_venv, get_firmware, get_ghidra, fetch_refs, bootstrap, ghidractl/ghidra_serve, selftest
 tools/           Python CLIs (hcfg.py = config, gh.py = API client, radio.py = radio I/O)
 firmware/  work/  out/  vendor/   local only (git-ignored)
 ```

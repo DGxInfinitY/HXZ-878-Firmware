@@ -22,7 +22,7 @@ Harness for reverse engineering and modifying the AT-D878UV (and UVII) V4.00 fir
 - UVII: same codebase; builds/flashes/debugs from the UV annotations via `patches/model.py` (section below). Not in Ghidra; untested on UVII hardware beyond band-unlock r1.
 
 ## Quick start
-1. Fresh checkout, firmware, baseline builds, Ghidra bootstrap: `CLAUDE.md` "Bootstrapping". Instead of `bootstrap.sh`, a collaborator's project can be imported with `scripts/project_pack.sh import x.gzf` (a `.gzf` contains firmware: private hand-off only). Firmware hashes: `tools/hcfg.py MODELS`.
+1. Fresh checkout: `scripts/setup.sh [--re]` (idempotent; `CLAUDE.md` "Bootstrapping"). Instead of `bootstrap.sh`, a collaborator's project can be imported with `scripts/project_pack.sh import x.gzf` (a `.gzf` contains firmware: private hand-off only). Firmware hashes: `tools/hcfg.py MODELS`.
 2. `scripts/ghidractl start|stop|status` → harness API :8081 (endpoints in `scripts/ghidra_serve.py`); optional GhidraMCP :8080.
 3. Ghidra scripts need the project unlocked: `ghidractl stop` → `analyzeHeadless work/ghidra d878 -process D878UV_V4.00.bin -noanalysis -scriptPath ghidra_scripts -postScript X.java` → `ghidractl start`.
 4. **Mapping loop (live, no restart):** `tools/trace.py X` (callers, callees, globals + decompiles) → `tools/xrefs.py [-w|-r|-c] X…` → name it (`ren.py` / `glob.py`, see Rules). Targets accept names or addresses. Fastest role guess: `fnprofile.py depth addr`. Other tools: `dec.py`/`decr.py` decompile, `disas.py`, `ramref.py` users of a global/field, `callsweep.py` calls with constant args, `sctfields.py`, `raminit.py` startup RAM image, `menumap.py`/`menuxref.py`, `dump.py`/`showrange.py` grep-able cache in `work/cache/`.

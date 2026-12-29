@@ -13,6 +13,13 @@
 *.gzf
 *.CDD
 *.cdd
+*.CDI
+*.spi
+
+# Vendor packages and radio dumps dropped in the repo root
+/D878*
+/*.zip
+/*.bin
 
 # Codeplugs (CPS files): personal data
 *.rdt

@@ -301,4 +301,5 @@ def main():
     print("project ready: %s  (start the API with scripts/sct start)" % PROJ)
 
 
-main()
+if __name__ == "__main__":
+    main()

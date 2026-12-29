@@ -80,13 +80,19 @@ BASE = 0x08004000                   # app load address (16 KB bootloader below, 
 CODE_END = 0x080A0000               # code below, strings/menus/tables above
 
 # Stock images the harness is built against. The Ghidra project, all addresses in annotations/,
-# and every patch target this exact file; tools refuse anything else.
+# and every patch target this exact file; tools refuse anything else. `url` = the distributor's package,
+# `page` = where it is linked from (both can change; scripts/get_firmware.py checks the hashes).
+_BC = "https://support.bridgecomsystems.com/"
 MODELS = {
     "uv": dict(stem="D878UV_V4.00_20250725",
+               url=_BC + "hubfs/Tech%20(AnyTone)/AT-D878UV/D878UV%20V4.00%20official%20release%20250815.zip",
+               page=_BC + "anytone-878-v1-model-cps-firmware-downloads",
                sha256={"CDD": "aae150dc3ff7f64c5c1f3a64abc7d91a59438635d7cb946e7aec68011dad4b55",
                        "CDI": "8af519a75446992e19f3cdca5f44df03a9e2837654571816238753e99fc2c11a",
                        "spi": "13926fbc6a254af09515719f4d88b3ec47f01c901545589fd0367728cba4118f"}),
     "uvii": dict(stem="D878UVII_V4.00_20250725",
+                 url=_BC + "hubfs/Tech%20(AnyTone)/AT-D878UVII/D878UVII%20PLUS%20V4.00%20official%20release%20250815.zip",
+                 page=_BC + "anytone-878-v2-model-cps-firmware-downloads",
                  sha256={"CDD": "8f840cfcfc1bb9acab65429ced211481eeb80079725ec46cf225afce071afeeb",
                          "CDI": "1c3656463d24ed165e0617d77c97479f462b443b2ff30e28b41df3a1f4679abe",
                          "spi": "0f815683ad6594f2ebc1b7c655ee9a94cafe1c2ac07c92bf5af5e6687e79aaac"}),
@@ -102,7 +108,7 @@ def load_fw(model="uv"):
     import hashlib
     p = fw_path(model)
     if not p.exists():
-        raise SystemExit("missing %s: run scripts/get_firmware.py <vendor zip or dir>" % p)
+        raise SystemExit("missing %s: run scripts/get_firmware.py --download, or give it the vendor zip or dir" % p)
     b = p.read_bytes()
     if hashlib.sha256(b).hexdigest() != MODELS[model]["sha256"]["CDD"]:
         raise SystemExit("%s is not the expected stock image (sha256 mismatch)" % p)

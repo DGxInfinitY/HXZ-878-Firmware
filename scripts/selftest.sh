@@ -28,11 +28,17 @@ check() { job run_check "$@"; }
 run_check() { local desc=$1; shift; if "$@" >/dev/null 2>&1; then ok "$desc"; else bad "$desc"; fi; }
 sha() { sha256sum "$1" 2>/dev/null | cut -c1-64; }
 
+[ -x "$PY" ] || { echo "no .venv: run scripts/setup.sh"; exit 1; }
+"$PY" "$ROOT/scripts/get_firmware.py" --check uv >/dev/null || { echo "no D878UV firmware: run scripts/setup.sh"; exit 1; }
+# The UVII firmware is optional: without it the UVII checks are skipped.
+MODELS=uv; "$PY" "$ROOT/scripts/get_firmware.py" --check uvii >/dev/null && MODELS="uv uvii"
+uvii() { [ "$MODELS" != uv ]; }
+
 echo "environment"
 check ".venv present" test -x "$PY"
 check "python deps import" "$PY" -c "import capstone, keystone, unicorn, serial"
 check "firmware/ D878UV stock image" "$PY" -c "import sys; sys.path.insert(0,'$ROOT/tools'); import hcfg; hcfg.load_fw('uv')"
-check "firmware/ D878UVII stock image" "$PY" -c "import sys; sys.path.insert(0,'$ROOT/tools'); import hcfg; hcfg.load_fw('uvii')"
+uvii && check "firmware/ D878UVII stock image" "$PY" -c "import sys; sys.path.insert(0,'$ROOT/tools'); import hcfg; hcfg.load_fw('uvii')"
 check "all python compiles" "$PY" -m py_compile "$ROOT"/tools/*.py "$ROOT"/patches/*.py "$ROOT"/scripts/*.py
 flush
 
@@ -44,12 +50,12 @@ run_build() {  # name, expected sha256, output, command...
 }
 build "band-unlock r1 D878UV" 88bd6a332dfb14ecebc1d480ede44a91a4270a81cbd51121165ecfedfaa3a4d9 \
 	"$ROOT/out/D878UV_V4.00_bandunlock_r1/D878UV_V4.00_bandunlock_r1.bin" "$PY" "$ROOT/patches/mkpatch_bandunlock.py" uv
-build "band-unlock r1 D878UVII" 5ef9415eb00660fd236e8da3bf3bd01b5719f43b33b8503a1a25ddd8e4cbb301 \
+uvii && build "band-unlock r1 D878UVII" 5ef9415eb00660fd236e8da3bf3bd01b5719f43b33b8503a1a25ddd8e4cbb301 \
 	"$ROOT/out/D878UVII_V4.00_bandunlock_r1/D878UVII_V4.00_bandunlock_r1.bin" "$PY" "$ROOT/patches/mkpatch_bandunlock.py" uvii
 flush   # the debug channel goes on top of band-unlock
 build "debug channel v2 (on r1) D878UV" 52ad22053fbfa64615bada2bbf5242b5e9630430049aab1244cb2538e2a033c8 \
 	"$ROOT/out/D878UV_V4.00_bandunlock_r1_dbg2/D878UV_V4.00_bandunlock_r1_dbg2.bin" "$PY" "$ROOT/patches/mkpatch_debug.py"
-build "debug channel v2 (on r1) D878UVII" 86b9c9bcefbb89b3040be348ebcf0b9cb0c5bffd45940f6c8f073f9889aa0749 \
+uvii && build "debug channel v2 (on r1) D878UVII" 86b9c9bcefbb89b3040be348ebcf0b9cb0c5bffd45940f6c8f073f9889aa0749 \
 	"$ROOT/out/D878UVII_V4.00_bandunlock_r1_dbg2/D878UVII_V4.00_bandunlock_r1_dbg2.bin" "$PY" "$ROOT/patches/mkpatch_debug.py" uvii
 flush   # mods go on top of both; the UVII build above also refreshes the address map in work/model
 build "mods: baseline + capture" 84edf634835ba1380fcc2cc874fd10153c130768615358e304dfb59b0ab9a58c \
@@ -62,11 +68,11 @@ build "mods: baseline + ais" 182fb27e6dc1d4c4052cdf49e95abc4c6ebc232706626738c40
 	"$ROOT/out/D878UV_V4.00_nosnake_base+ais/D878UV_V4.00_nosnake_base+ais.bin" "$PY" "$ROOT/patches/modbuild.py" --no-snake ais
 build "mods: baseline + tnc + ais + scope (chained hooks)" 10faaad8374ad8dc27dd3c6f823c800cc2d45567dc9dec318c38bc9c1ae3065d \
 	"$ROOT/out/D878UV_V4.00_nosnake_base+tnc+ais+scope/D878UV_V4.00_nosnake_base+tnc+ais+scope.bin" "$PY" "$ROOT/patches/modbuild.py" --no-snake tnc ais scope
-for model in uv uvii; do
+for model in $MODELS; do
 	check "mods $model: tnc ais scope knobmenu fastscan scanstay selfflash (each test emulated on the $model image)" \
 		"$PY" -I "$ROOT/patches/modbuild.py" --model $model tnc ais scope knobmenu fastscan scanstay selfflash
 done
-for model in uv uvii; do
+for model in $MODELS; do
 	check "mods $model: the same with dmrmodem" \
 		"$PY" -I "$ROOT/patches/modbuild.py" --model $model tnc ais scope knobmenu fastscan scanstay dmrmodem selfflash
 done
@@ -75,13 +81,14 @@ check "snake: a whole board played to the end (without any other mod)" \
 check "dmrmodem.py: packets, texts, TCP filter, sending rules (host code)" "$PY" "$ROOT/tools/dmrmodem.py" selftest
 check "mods uv --hw-aprs: tnc on board frames (no demod hooks)" \
 	"$PY" -I "$ROOT/patches/modbuild.py" --hw-aprs tnc selfflash
-check "modbuild refuses aprs_rx on an APRS-board radio (UVII)" sh -c "'$PY' -I '$ROOT/patches/modbuild.py' --model uvii aprs_rx 2>&1 | grep -q 'APRS board'"
-check "UVII model: map consistent; band-unlock sites, radio.py translation, flash.py model guard" \
+uvii && check "modbuild refuses aprs_rx on an APRS-board radio (UVII)" sh -c "'$PY' -I '$ROOT/patches/modbuild.py' --model uvii aprs_rx 2>&1 | grep -q 'APRS board'"
+uvii && check "UVII model: map consistent; band-unlock sites, radio.py translation, flash.py model guard" \
 	"$PY" -I "$ROOT/tools/test_models.py"
 check "selfflash: flasher emulated (USB + flash controller models, both bank1 page sizes)" \
 	"$PY" "$ROOT/tools/selfflash.py" selftest
 check "modbuild refuses capture+aprs_rx (same TIM6 hook)" sh -c "'$PY' -I '$ROOT/patches/modbuild.py' capture aprs_rx 2>&1 | grep -q 'either/or'"
 flush
+uvii || echo "  skip  (no D878UVII firmware; only needed to build for that model)"
 
 echo "offline tools"
 check "raminit: chanset option table -> Band width desc" sh -c \

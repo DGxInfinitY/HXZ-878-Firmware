@@ -13,25 +13,23 @@ firmware. The human owner points you at it and asks for things.
 
 ## Bootstrapping a fresh checkout
 
-Check what already exists (`.venv/`, `firmware/*.CDD`, `out/`, `work/ghidra`, `scripts/ghidractl
-status`) and do only what's missing. `docs/setup.md` "Requirements" and "Setup" have the commands. In order:
+Run `scripts/setup.sh`, or `scripts/setup.sh --re` if the owner wants reverse engineering (Ghidra). It
+does only what's missing, so it's also the way to check or repair a setup; it ends with the self-test's
+ALL PASSED. What it can stop on:
 
-1. **System packages:** python3 (3.10+), clang, curl. Ask the owner before installing anything with
-   sudo.
-2. **`scripts/setup_venv.sh`.** It works without Ghidra.
-3. **Firmware:** the owner supplies the vendor package (zip or folder), and
-   `scripts/get_firmware.py` checks it by hash. You can't download it for them: it's copyrighted
-   and sits behind distributor pages.
-4. **Baseline:** `patches/mkpatch_bandunlock.py uv`, then `patches/mkpatch_debug.py`. After that,
-   `patches/modbuild.py <mods…> selfflash` for flashable images.
-5. **`scripts/selftest.sh`** should end with ALL PASSED. Without the Ghidra service it skips the API
-   checks.
-6. **Only for reverse engineering:**
-   - `scripts/get_ghidra.sh` (needs JDK 21): the pinned Ghidra release into `vendor/ghidra`.
-   - Rerun `setup_venv.sh` to add pyghidra.
-   - `scripts/fetch_refs.sh`, then `scripts/bootstrap.sh` (~4 min), then `scripts/ghidractl start`.
-   - Ghidra rejects project paths that have a component starting with `.`.
-7. **Radio:**
+- **System packages** (python3 3.10+, clang, curl; for `--re` a JDK 21 and unzip): ask the owner before
+  installing anything with sudo.
+- **Firmware:** downloaded from the distributor and checked by hash. If that fails, their site changed:
+  look for V4.00 on the pages in `firmware/README.md`, or ask the owner for the vendor package (zip or
+  folder) and pass it to `setup.sh`. Update the URLs in `tools/hcfg.py`. The hashes don't change: other
+  versions won't work.
+- Ghidra rejects project paths that have a component starting with `.`.
+
+Then:
+
+- `patches/modbuild.py <mods…> selfflash` builds flashable images. `scripts/fetch_refs.sh` gets the
+  datasheets.
+- **Radio:**
    - The cable shows up as `/dev/ttyACM0`; the user needs `dialout` group access.
    - Back up the NAND before the first flash: `tools/radio.py dump`.
    - The first flash goes through the bootloader (`tools/flash.py out/<build>` prompts for
