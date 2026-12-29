@@ -1,0 +1,90 @@
+# tools/
+
+Command-line tools for the radio and its firmware. Run them from the repo root, e.g.
+`.venv/bin/python tools/radio.py info`. The full usage is at the top of each file; most also take `--help`.
+
+**Day to day you need four:** `flash.py` (flash a build), `radio.py` (talk to the radio), `trace.py`
+(understand a function) and `ren.py` / `glob.py` (name what you found).
+
+Marks: **TX** = can transmit, on the radio or a HackRF. **W** = writes to the radio's flash or saved settings.
+**R** = the radio reboots at the end.
+
+## Using the radio
+
+Except for `flash.py` in bootloader mode, `scanlist.py`, and `radio.py info` / `dump` / `read`, these need the debug
+channel, which every image built here has. The port is `/dev/ttyACM0`; set `D878_PORT` to change it.
+
+| Tool | What it does | |
+|---|---|---|
+| `flash.py` | flash a firmware build; picks buttonless or bootloader mode itself | W R |
+| `radio.py` | the general tool: dump the NAND, peek / poke / call, press keys, read the screen, list mods. `info`, `dump` and `read` reboot the radio; `key` and `call` can do anything, including key the transmitter | TX R |
+| `scanlist.py` | show scan lists, or set their Revert Channel (stock PC link) | W R |
+| `scope.py` | spectrum waterfall in the terminal, using the radio's own receiver | |
+| `txaudio.py` | transmit a WAV file or spoken text over USB, no audio cable | TX |
+| `kiss.py` | control the `tnc` mod: on/off, status, send and receive packets | TX |
+| `dmrmodem.py` | the radio as a DMR modem (`dmrmodem` mod): monitor, text messages, UDP, ping, network adapter | TX |
+| `selfflash.py` | back end of `flash.py`, plus developer commands; to flash, use `flash.py` | W R |
+
+## Reverse engineering the main firmware
+
+These need the Ghidra service (`scripts/ghidractl start`), except those marked *offline*. Most also
+work on the DMR baseband chip's firmware: `scripts/sct main trace 0834`.
+
+| Tool | What it does |
+|---|---|
+| **Look** | |
+| `trace.py` | start here: a function's callers, callees, globals and decompile in one go |
+| `xrefs.py` | who reads, writes or calls something, by name or address |
+| `fnprofile.py` | guess what an unnamed function is about from its callees, strings and menus |
+| `decr.py` / `dec.py` | decompile: in full / only the first N lines, compact |
+| `disas.py` | disassembly of a function |
+| `ramref.py` | who touches a RAM address, including as a field of a struct (`-r`) |
+| `callsweep.py` | every call to a function, with its constant arguments |
+| **Name** (saved in `annotations/`) | |
+| `ren.py` | rename functions; run `names_snapshot.py` afterwards |
+| `names_snapshot.py` | save the project's function names and boundaries |
+| `glob.py` | name RAM globals |
+| `note.py` | add a comment |
+| **Extract tables and caches** | |
+| `dump.py`, then `showrange.py` | save every decompile to `work/cache/` for grepping; view an address range of it (*offline*) |
+| `menumap.py` (*offline*), then `menuxref.py` | find the menu tables, then the functions that use them; `fnprofile.py` needs both |
+| `raminit.py` | rebuild the RAM contents at startup (*offline*) |
+| `sctfields.py` | list every packet the firmware sends to the baseband chip |
+
+## Probing the chips
+
+| Tool | What it does | |
+|---|---|---|
+| `at1846_survey.py` | RF chip (AT1846S): read all registers and see which change | |
+| `codec_probe.py` | audio codec: read its registers | |
+| `nandmap.py` | NAND: block marks and the bad-block table | |
+| `sctprobe.py` | baseband chip (SCT3258): which digital modes its firmware accepts | R |
+| `sct_peek.py` | baseband chip: read, write and call into its memory (RAM only; a bad write can crash the chip) | |
+| `sct_fwunpack.py` | unpack a baseband firmware update file (offline) | |
+
+## Signal work: APRS, AIS, DMR
+
+Decoders and test gear behind the mods. The AIS mod's own measurement scripts are in `patches/mods/ais/`.
+
+| Tool | What it does | |
+|---|---|---|
+| `afsk1200.py` | APRS: decode WAV files; reference for the `aprs_rx` and `tnc` demodulator | |
+| `aprscap.py` | APRS: record received bursts (`capture` mod); start it with `scripts/aprscapctl` | |
+| `aprsrx.py` | APRS: status and last frames of the `aprs_rx` mod | |
+| `ais.py` | AIS: reference codec; decodes WAV files | |
+| `aisrx.py` | AIS: the receiver the `ais` mod implements, for recordings | |
+| `aiscap.py` | AIS: record the radio's receive audio, no special mod needed | |
+| `aistx.py` | AIS: simulated ships from a HackRF, on an amateur frequency | TX |
+| `aisprobe.py` | AIS: compare RF chip settings by packets decoded (HackRF) | TX |
+| `aissweep.py` | AIS: score RF chip settings by bit errors (HackRF) | TX |
+| `dmrsniff.py` | DMR: record a repeater's output and input with a HackRF and decode the bursts (receive only) | |
+
+## Not run directly
+
+| File | What it is |
+|---|---|
+| `hcfg.py` | shared paths, ports and firmware hashes, with the environment variables that override them |
+| `gh.py` | client for the Ghidra service |
+| `zsp400emu.py` | small emulator for the baseband chip's processor |
+| `test_models.py` | D878UV / UVII checks, run by `scripts/selftest.sh` |
+| `ais_eq25k.json` | equalizer weights for `aisrx.py` and the `ais` mod |

@@ -29,6 +29,7 @@ Harness for reverse engineering and modifying the AT-D878UV (and UVII) V4.00 fir
 5. Radio: `tools/flash.py` (only flashing tool), `tools/radio.py` (dump, peek/poke/call, key, screen, mods), `scope.py`, `txaudio.py`, `kiss.py`.
 
 ## Layout
+- `tools/README.md` = what each tool does (update it when adding or removing one).
 - `annotations/` names.txt, functions.txt (exact bodies), globals.txt, comments.txt. `ghidra_scripts/` bootstrap + utilities. `patches/` builders, `mods/`, `elflink.py`, `modemu.py`. `tools/hcfg.py` = paths/ports/hashes (env `D878_*`), `gh.py` = API client.
 - `docs/ref/SCT3258/` is ours (committed). Rest of `docs/ref/` = third-party, git-ignored, `scripts/fetch_refs.sh`. Grep the `.txt` copies: `at1846s_*`, `rda1846*` (predecessor chip; names undocumented regs), `sct3258_*`, `bk1080_datasheet`, `st7735s_datasheet`; repos `uC-OS2/` (source names match), `stdperiph/` (ST StdPeriph 3.5), `anytone-flash-tools/` (`at-d878uv_memory.md` = codeplug map).
 - Git-ignored: `firmware/`, `work/`, `out/` (builds, dumps with personal data), `vendor/` (incl. `vendor/ghidra` from `scripts/get_ghidra.sh`, which pins version + hash; `GHIDRA_INSTALL_DIR` overrides; extensions such as GhidraMCP are per install), `.venv/`.
