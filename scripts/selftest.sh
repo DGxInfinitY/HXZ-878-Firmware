@@ -1,12 +1,31 @@
-#!/bin/sh
+#!/bin/bash
 # Harness self-test. Offline checks always run; API checks run if scripts/ghidractl is up.
-# Exit status 0 = all passed.
+# Exit status 0 = all passed. Checks run in parallel (JOBS=n, default: all cores; JOBS=1 = one by one)
+# and print in order. A check that needs another one's output goes after a `flush`.
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PY=$ROOT/.venv/bin/python
-fail=0
+JOBS=${JOBS:-$(nproc)}
+mkdir -p "$ROOT/out"
+T=$(mktemp -d "$ROOT/out/selftest.XXXXXX") || exit 1
+trap 'rm -rf "$T"' EXIT
+trap 'for p in $(jobs -p); do pkill -P "$p"; kill "$p"; done 2>/dev/null; wait; exit 130' INT TERM
+fail=0; pids=()
 ok()  { echo "  ok    $1"; }
-bad() { echo "  FAIL  $1"; fail=1; }
-check() { desc=$1; shift; if "$@" >/dev/null 2>&1; then ok "$desc"; else bad "$desc"; fi; }
+bad() { echo "  FAIL  $1"; return 1; }
+# job CMD...: run in the background (at most JOBS at once), output kept for flush
+job() {
+	while [ "$(jobs -rp | wc -l)" -ge "$JOBS" ]; do wait -n; done
+	"$@" <&0 >"$T/${#pids[@]}" 2>&1 &
+	pids+=($!)
+}
+# flush: wait for every job so far and print the results in order
+flush() {
+	local i
+	for i in "${!pids[@]}"; do wait "${pids[$i]}" || fail=1; cat "$T/$i"; done
+	pids=()
+}
+check() { job run_check "$@"; }
+run_check() { local desc=$1; shift; if "$@" >/dev/null 2>&1; then ok "$desc"; else bad "$desc"; fi; }
 sha() { sha256sum "$1" 2>/dev/null | cut -c1-64; }
 
 echo "environment"
@@ -15,20 +34,24 @@ check "python deps import" "$PY" -c "import capstone, keystone, unicorn, serial"
 check "firmware/ D878UV stock image" "$PY" -c "import sys; sys.path.insert(0,'$ROOT/tools'); import hcfg; hcfg.load_fw('uv')"
 check "firmware/ D878UVII stock image" "$PY" -c "import sys; sys.path.insert(0,'$ROOT/tools'); import hcfg; hcfg.load_fw('uvii')"
 check "all python compiles" "$PY" -m py_compile "$ROOT"/tools/*.py "$ROOT"/patches/*.py "$ROOT"/scripts/*.py
+flush
 
 echo "patch builds (each builder emulates its stubs before writing)"
-build() {  # name, expected sha256, output, command...
-	n=$1; want=$2; f=$3; shift 3
+build() { job run_build "$@"; }
+run_build() {  # name, expected sha256, output, command...
+	local n=$1 want=$2 f=$3; shift 3
 	if "$@" >/dev/null 2>&1 && [ "$(sha "$f")" = "$want" ]; then ok "$n"; else bad "$n (got $(sha "$f" | cut -c1-12))"; fi
 }
 build "band-unlock r1 D878UV" 88bd6a332dfb14ecebc1d480ede44a91a4270a81cbd51121165ecfedfaa3a4d9 \
 	"$ROOT/out/D878UV_V4.00_bandunlock_r1/D878UV_V4.00_bandunlock_r1.bin" "$PY" "$ROOT/patches/mkpatch_bandunlock.py" uv
 build "band-unlock r1 D878UVII" 5ef9415eb00660fd236e8da3bf3bd01b5719f43b33b8503a1a25ddd8e4cbb301 \
 	"$ROOT/out/D878UVII_V4.00_bandunlock_r1/D878UVII_V4.00_bandunlock_r1.bin" "$PY" "$ROOT/patches/mkpatch_bandunlock.py" uvii
+flush   # the debug channel goes on top of band-unlock
 build "debug channel v2 (on r1) D878UV" 52ad22053fbfa64615bada2bbf5242b5e9630430049aab1244cb2538e2a033c8 \
 	"$ROOT/out/D878UV_V4.00_bandunlock_r1_dbg2/D878UV_V4.00_bandunlock_r1_dbg2.bin" "$PY" "$ROOT/patches/mkpatch_debug.py"
 build "debug channel v2 (on r1) D878UVII" 86b9c9bcefbb89b3040be348ebcf0b9cb0c5bffd45940f6c8f073f9889aa0749 \
 	"$ROOT/out/D878UVII_V4.00_bandunlock_r1_dbg2/D878UVII_V4.00_bandunlock_r1_dbg2.bin" "$PY" "$ROOT/patches/mkpatch_debug.py" uvii
+flush   # mods go on top of both; the UVII build above also refreshes the address map in work/model
 build "mods: baseline + capture" 84edf634835ba1380fcc2cc874fd10153c130768615358e304dfb59b0ab9a58c \
 	"$ROOT/out/D878UV_V4.00_nosnake_base+capture/D878UV_V4.00_nosnake_base+capture.bin" "$PY" "$ROOT/patches/modbuild.py" --no-snake capture
 build "mods: baseline + aprs_rx" 1685f066c751b5d8bf9ee0e9c59a85890726560cb10944901d2b9d9f43a70aa6 \
@@ -58,6 +81,7 @@ check "UVII model: map consistent; band-unlock sites, radio.py translation, flas
 check "selfflash: flasher emulated (USB + flash controller models, both bank1 page sizes)" \
 	"$PY" "$ROOT/tools/selfflash.py" selftest
 check "modbuild refuses capture+aprs_rx (same TIM6 hook)" sh -c "'$PY' -I '$ROOT/patches/modbuild.py' capture aprs_rx 2>&1 | grep -q 'either/or'"
+flush
 
 echo "offline tools"
 check "raminit: chanset option table -> Band width desc" sh -c \
@@ -68,23 +92,26 @@ check "txaudio.py --help" "$PY" "$ROOT/tools/txaudio.py" --help
 check "scope.py --help" "$PY" "$ROOT/tools/scope.py" --help
 check "afsk1200 reference decoder selftest" "$PY" -I "$ROOT/tools/afsk1200.py" --selftest
 check "AIS reference codec selftest" "$PY" "$ROOT/tools/ais.py" --selftest
+flush
 
 echo "SCT3258 baseband (optional: vendor update image in vendor/sct3258/)"
 SCT_HEX=${D878_SCT_HEX:-$(ls "$ROOT"/vendor/sct3258/*05NJ.hex 2>/dev/null | head -1)}
 if [ -f "$SCT_HEX" ]; then
 	check "image decrypts; ciphers match the vendor's own code (emulated)" "$PY" "$ROOT/tools/sct_fwunpack.py" selftest "$SCT_HEX"
 else
-	echo "  skip  (no SCT3258 update image; only needed to reverse engineer the baseband)"
+	flush; echo "  skip  (no SCT3258 update image; only needed to reverse engineer the baseband)"
 fi
 if curl -s -m3 "${D878_SCT_API:-http://127.0.0.1:8082/}program_info" >/dev/null 2>&1; then
 	check "sct: scheduler decompiles with named globals" sh -c "'$ROOT/scripts/sct' main decr 1e2a | grep -q tasks_pending_hi"
 	check "sct: data xrefs by name" sh -c "'$ROOT/scripts/sct' main xrefs -w tasks_pending_hi | grep -q isr_audio_sample"
 else
-	echo "  skip  (scripts/sct service not running)"
+	flush; echo "  skip  (scripts/sct service not running)"
 fi
+flush
 
 echo "harness API (scripts/ghidractl start)"
 if curl -s -m3 "${D878_API:-http://127.0.0.1:8081/}program_info" >/dev/null 2>&1; then
+	JOBS=1   # one live project, and apply_globals writes to it
 	check "decompile shows named globals" sh -c "'$PY' '$ROOT/tools/decr.py' 0x08044cf2 | grep -q 'list_type != 0x11'"
 	check "project names match annotations/names.txt" "$PY" - <<PYEOF
 import sys; sys.path.insert(0, "$ROOT/tools")
@@ -119,5 +146,6 @@ PYEOF
 else
 	echo "  skip  (service not running)"
 fi
+flush
 [ $fail = 0 ] && echo "ALL PASSED" || echo "SOME CHECKS FAILED"
 exit $fail
