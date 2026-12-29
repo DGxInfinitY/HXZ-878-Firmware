@@ -27,7 +27,7 @@ status`) and do only what's missing. `docs/setup.md` "Requirements" and "Setup" 
 5. **`scripts/selftest.sh`** should end with ALL PASSED. Without the Ghidra service it skips the API
    checks.
 6. **Only for reverse engineering:**
-   - Ghidra 12.1.x (GitHub release zip, needs JDK 21), with `GHIDRA_INSTALL_DIR` pointing at it.
+   - `scripts/get_ghidra.sh` (needs JDK 21): the pinned Ghidra release into `vendor/ghidra`.
    - Rerun `setup_venv.sh` to add pyghidra.
    - `scripts/fetch_refs.sh`, then `scripts/bootstrap.sh` (~4 min), then `scripts/ghidractl start`.
    - Ghidra rejects project paths that have a component starting with `.`.

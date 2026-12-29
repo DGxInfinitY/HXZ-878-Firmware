@@ -35,10 +35,10 @@ firmware (hardware, tasks, RF, DMR chip protocol), written for AI coding agents 
 - The stock firmware package (AnyTone D878UV V4.00, 2025-07-25), which you supply yourself: see `firmware/README.md`.
 - For radio work: the AnyTone USB programming cable, and read/write access to the serial device
   (see [Serial port access](#serial-port-access-linux) below).
-- For reverse engineering only: **Ghidra 12.1.x** (release zip from
-  github.com/NationalSecurityAgency/ghidra, unzipped to `~/opt/ghidra_12.1.4_PUBLIC` or anywhere
-  with `GHIDRA_INSTALL_DIR` pointing at it) and a **JDK 21**. Building mods, flashing and live
-  debugging don't need Ghidra.
+- For reverse engineering only: a **JDK 21** and `unzip`. `scripts/get_ghidra.sh` downloads the
+  right **Ghidra** release (~570 MB) into `vendor/ghidra` and checks its hash. To use another
+  install, point `GHIDRA_INSTALL_DIR` at it. Building mods, flashing and live debugging don't need
+  Ghidra.
 - Optional: the GhidraMCP extension (LaurieWired, 2.x) if you want Ghidra as an MCP server for an
   AI assistant (`.mcp.json` is local; the harness itself doesn't need it).
 - Optional, for reverse engineering the **SCT3258 baseband** firmware (not the MCU): the vendor
@@ -115,8 +115,8 @@ scripts/selftest.sh                        # rebuilds everything to pinned hashe
 Reverse engineering, on top of that:
 
 ```sh
-export GHIDRA_INSTALL_DIR=~/opt/ghidra_12.1.4_PUBLIC
-scripts/setup_venv.sh                      # again: adds pyghidra from your Ghidra install
+scripts/get_ghidra.sh                      # Ghidra -> vendor/ghidra, hash-checked
+scripts/setup_venv.sh                      # again: adds pyghidra from vendor/ghidra
 scripts/fetch_refs.sh                      # public datasheets -> docs/ref/ (optional, recommended)
 scripts/bootstrap.sh                       # -> work/ghidra, fully annotated (~4 min)
                                            # (or: scripts/project_pack.sh import <shared .gzf>)
@@ -169,7 +169,7 @@ tools/names_snapshot.py            # record names in annotations/names.txt
 ```
 
 To run a Ghidra script on the project, stop the service first (`scripts/ghidractl stop`), run
-`$GHIDRA_INSTALL_DIR/support/analyzeHeadless work/ghidra d878 -process D878UV_V4.00.bin -noanalysis
+`vendor/ghidra/support/analyzeHeadless work/ghidra d878 -process D878UV_V4.00.bin -noanalysis
 -scriptPath ghidra_scripts -postScript Script.java args...`, then start it again. Using the Ghidra
 GUI is fine too: open `work/ghidra/d878.gpr` while the service is stopped.
 

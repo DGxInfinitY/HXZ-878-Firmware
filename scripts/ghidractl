@@ -1,7 +1,7 @@
 #!/bin/sh
 # ghidractl start|stop|status|restart — headless Ghidra service for work/ghidra (harness API :8081,
 # optional GhidraMCP backend :8080). Manage the service only through this script (pidfile + process
-# group). Env: GHIDRA_INSTALL_DIR (Ghidra 12.x), D878_API_PORT (default 8081).
+# group). Env: GHIDRA_INSTALL_DIR (default vendor/ghidra), D878_API_PORT (default 8081).
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 DIR=$ROOT/work/ghidra
 PID=$DIR/serve.pid

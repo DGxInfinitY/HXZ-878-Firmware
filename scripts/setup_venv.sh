@@ -1,12 +1,12 @@
 #!/bin/sh
 # Create .venv with everything the harness needs.
-#   scripts/setup_venv.sh                                   build/flash/debug tools only
-#   GHIDRA_INSTALL_DIR=/path/to/ghidra_12.1.4_PUBLIC scripts/setup_venv.sh   + pyghidra (RE service)
+#   scripts/setup_venv.sh     build/flash/debug tools, + pyghidra (RE service) if Ghidra is installed
+#                             (scripts/get_ghidra.sh, or GHIDRA_INSTALL_DIR)
 # Without Ghidra everything except scripts/bootstrap.sh and scripts/ghidractl works: patch and mod
 # builds, flashing, radio.py, kiss.py, selftest's offline checks. Rerun with Ghidra later to add it.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-G=${GHIDRA_INSTALL_DIR:-$HOME/opt/ghidra_12.1.4_PUBLIC}
+G=${GHIDRA_INSTALL_DIR:-$ROOT/vendor/ghidra}
 python3 -m venv "$ROOT/.venv"
 "$ROOT/.venv/bin/pip" install -q --upgrade pip
 "$ROOT/.venv/bin/pip" install -q -r "$ROOT/requirements.txt"
@@ -16,5 +16,5 @@ if [ -d "$G/Ghidra" ]; then
 	echo "ok: $ROOT/.venv ($("$ROOT/.venv/bin/python" -c 'import pyghidra,capstone,keystone,unicorn,serial;print("pyghidra",pyghidra.__version__)'))"
 else
 	"$ROOT/.venv/bin/python" -c 'import capstone,keystone,unicorn,serial'
-	echo "ok: $ROOT/.venv without pyghidra (no Ghidra at $G; set GHIDRA_INSTALL_DIR and rerun for the RE service)"
+	echo "ok: $ROOT/.venv without pyghidra (no Ghidra at $G; for the RE service run scripts/get_ghidra.sh, then this again)"
 fi

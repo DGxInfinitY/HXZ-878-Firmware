@@ -8,7 +8,7 @@ Every tool imports this instead of hard-coding locations. Overrides via environm
   D878_SCT       RE tools work on this SCT3258 baseband program (main voc fac alt boot) instead of the
                  MCU firmware; normally set by scripts/sct
   D878_SCT_API   base URL of the baseband project's API (default: http://127.0.0.1:8082/)
-  GHIDRA_INSTALL_DIR  Ghidra 12.x install (used by the shell scripts / service)
+  GHIDRA_INSTALL_DIR  Ghidra install (default: <root>/vendor/ghidra, from scripts/get_ghidra.sh)
 """
 import os
 from pathlib import Path
@@ -18,6 +18,7 @@ FW_DIR = Path(os.environ.get("D878_FW_DIR", ROOT / "firmware"))
 OUT = ROOT / "out"
 WORK = ROOT / "work"
 CACHE = WORK / "cache"              # decompile cache (tools/dump.py), menu map (tools/menumap.py)
+GHIDRA = Path(os.environ.get("GHIDRA_INSTALL_DIR", ROOT / "vendor/ghidra"))
 ANNOT = ROOT / "annotations"        # names.txt / globals.txt: the shared RE knowledge
 API = os.environ.get("D878_API", "http://127.0.0.1:8081/")
 PORT = os.environ.get("D878_PORT", "/dev/ttyACM0")

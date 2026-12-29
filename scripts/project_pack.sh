@@ -7,7 +7,7 @@
 # of truth; after importing, `scripts/selftest.sh` confirms the project matches them.
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-G=${GHIDRA_INSTALL_DIR:-$HOME/opt/ghidra_12.1.4_PUBLIC}
+G=${GHIDRA_INSTALL_DIR:-$ROOT/vendor/ghidra}
 P=$ROOT/work/ghidra
 case "$1" in
 export)

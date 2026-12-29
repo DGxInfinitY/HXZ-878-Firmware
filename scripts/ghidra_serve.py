@@ -44,7 +44,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-GHIDRA = Path(os.environ.get("GHIDRA_INSTALL_DIR", Path.home() / "opt/ghidra_12.1.4_PUBLIC"))
 SAVE_EVERY = 120
 DECOMPILERS = 4
 
@@ -59,6 +58,8 @@ args = ap.parse_args()
 args.program = args.program or ["/D878UV_V4.00.bin"]
 sys.path.insert(0, str(ROOT / "tools"))
 import hcfg  # noqa: E402
+
+GHIDRA = hcfg.GHIDRA
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("ghidra_serve")

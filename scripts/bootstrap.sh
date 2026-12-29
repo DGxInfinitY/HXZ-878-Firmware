@@ -11,13 +11,13 @@
 #   functions.txt (bootstrap, check, then tools/names_snapshot.py against that project).
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-G=${GHIDRA_INSTALL_DIR:-$HOME/opt/ghidra_12.1.4_PUBLIC}
+G=${GHIDRA_INSTALL_DIR:-$ROOT/vendor/ghidra}
 PROJ=$(mkdir -p "${1:-$ROOT/work/ghidra}" && cd "${1:-$ROOT/work/ghidra}" && pwd)
 PY=$ROOT/.venv/bin/python
 STEM=D878UV_V4.00_20250725
 A=$ROOT/annotations
 S=$ROOT/ghidra_scripts
-[ -x "$G/support/analyzeHeadless" ] || { echo "set GHIDRA_INSTALL_DIR to a Ghidra 12.x install"; exit 1; }
+[ -x "$G/support/analyzeHeadless" ] || { echo "no Ghidra at $G: run scripts/get_ghidra.sh (or set GHIDRA_INSTALL_DIR)"; exit 1; }
 [ -x "$PY" ] || { echo "run scripts/setup_venv.sh first"; exit 1; }
 [ -e "$PROJ/d878.gpr" ] && { echo "$PROJ/d878.gpr exists; remove it or pass another dir"; exit 1; }
 "$PY" -c "import sys; sys.path.insert(0, '$ROOT/tools'); import hcfg; hcfg.load_fw('uv')"

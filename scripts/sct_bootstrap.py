@@ -6,7 +6,6 @@ makes one program per memory state in tools/hcfg.py SCT_PROGS, in work/ghidra_sc
 (word addresses, "0834"), data memory as "data:2192", peripherals data:f800-ffff. Then a sweep finds the
 functions (call targets, movl/movh+call pairs, code after a ret), Ghidra analyses, and annotations/sct3258/
 is applied. Refuses to overwrite an existing project."""
-import json
 import os
 import subprocess
 import sys
@@ -18,7 +17,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import hcfg  # noqa: E402
 
-GHIDRA = Path(os.environ.get("GHIDRA_INSTALL_DIR", Path.home() / "opt/ghidra_12.1.4_PUBLIC"))
+GHIDRA = hcfg.GHIDRA
 MODULE = ROOT / "ghidra_zsp"
 PROJ = ROOT / "work/ghidra_sct"
 MMIO = 0xF800
