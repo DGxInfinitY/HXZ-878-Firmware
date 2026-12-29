@@ -191,8 +191,15 @@
 0800a0b4 tone_set_freq_hz
 0800a0fa sigdec_start_tone_sampling
 0800a178 tim6_audio_sample8_a
+0800a1f4 sigdec_tone_sampling_step
+0800a94c sigdec_match_action
 0800ab24 sigdec_start_period_count
 0800ab78 tim6_audio_zero_cross_period
+0800abe6 sigdec_period_finalize
+0800af94 sigdec_period_accumulate
+0800b012 sigdec_period_reset
+0800b04a sigdec_period_classify
+0800b0ba sigdec_period_analyze
 0800c106 dtmf_tone_start
 0800c496 sigdec_start_9k_capture
 0800c4be tim6_audio_sample8_b
@@ -202,6 +209,8 @@
 0800d8a8 task_p6_sig_encoder
 0800d8d8 sig_task_create
 0800de8c sigdec_select_for_channel
+0800dff0 sigdec_poll
+0800e13a sigdec_seq_complete
 0800f710 fm_write_regs02_05
 0800f72a fm_chip_init
 0800f762 fm_set_volume

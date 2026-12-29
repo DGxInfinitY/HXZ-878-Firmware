@@ -10,7 +10,9 @@ parser + dispatcher under emulation. Nothing was transmitted on a radio. Address
 
 This is **DMR only.** The analog remote-command features (Call-all, Emergency Alarm, Remotely
 Kill/Stun/Wake) are a separate subsystem carried by 5-Tone / DTMF / 2-Tone signalling (codeplug
-block `0x024C0000`), not by QX text, and are not covered here.
+block `0x024C0000`), not by QX text, and are not covered here. For the whole picture of what a
+received signal can trigger — DMR CSBK control commands and the analog signalling decoder included —
+see [remote_triggers.md](remote_triggers.md).
 
 ## Two roles
 
