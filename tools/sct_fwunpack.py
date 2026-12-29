@@ -7,7 +7,6 @@ vendor-copyrighted; output goes to git-ignored work/sct/.
   sct_fwunpack.py build IMG.hex [OUTDIR]  <stream>.{imem,dmem}.bin (64K LE words), <stream>.json (records),
                                           default OUTDIR work/sct/img/<version>
   sct_fwunpack.py selftest IMG.hex        ciphers vs the vendor's own code in tools/zsp400emu.py"""
-import collections
 import json
 import pathlib
 import random
@@ -172,7 +171,6 @@ def selftest(path, fw):
 if __name__ == '__main__':
     cmd, path = sys.argv[1:3]
     if cmd == 'selftest':
-        import hcfg
         selftest(path, sys.argv[3] if len(sys.argv) > 3 else next((ROOT / 'firmware').glob('D878UV_*.CDD')))
         sys.exit()
     out = pathlib.Path(sys.argv[3]) if len(sys.argv) > 3 else ROOT / 'work/sct/img' / path[-8:-4]

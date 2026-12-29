@@ -136,9 +136,9 @@ and P25 FEC would be new code.
 **Vocoder (`voc`).** AMBE+2 only, mapped end to end. The synthesiser has been run from hand-made
 parameters in emulation, which pinpoints where an IMBE dequantiser would attach
 (`ambe_params_decode` ad48 → `synth_10ms` 9054). An IMBE path could reuse the synthesiser,
-interpolation, the DCTs, the bit I/O and the Golay/PN pieces, but would need new f0/voicing/gain
+interpolation (`bc5c`), the DCTs, the bit I/O and the Golay/PN pieces, but would need new f0/voicing/gain
 coding, Hamming(15,11), 144-bit framing, about 780 words of IMBE tables, and wider voice buffers (the
-current hand-off is 72 bits). A table search found no IMBE tables resident on the chip.
+current hand-off, at `data:0009`, is 72 bits). A table search found no IMBE tables resident on the chip.
 
 ## Open threads
 

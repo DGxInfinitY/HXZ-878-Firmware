@@ -8,7 +8,6 @@ _sys.path[:0] = [HERE, _os.path.join(HERE, "..", "..", "..", "..", "tools")]
 
 import sys, json, time, signal
 import probe as P, verify as V
-import scope as S
 
 def read3(rig):
     v = sorted(x >> 8 for x in (rig.sc.rd(0x1B), rig.sc.rd(0x1B), rig.sc.rd(0x1B)) if x is not None and (x >> 8) not in (0xE1, 0xFF))

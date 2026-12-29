@@ -31,7 +31,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "patches"))
 import elflink  # noqa: E402
-import hcfg  # noqa: E402
 
 SRC = HERE.parent / "patches" / "selfflash" / "flasher.c"
 VERSION = 1

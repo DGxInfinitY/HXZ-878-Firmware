@@ -1,6 +1,5 @@
 """dmrmodem: raw DMR bursts (data, CSBK, headers) between the baseband and the host over the USB debug
 channel; the host does everything above the burst. Host side: tools/dmrmodem.py."""
-import struct
 
 NAME = "dmrmodem"
 VERSION = 3                                # tools/dmrmodem.py checks it: the RAM layout is shared

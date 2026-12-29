@@ -34,7 +34,6 @@ Frequencies outside the measured lock ranges (129.84-178.17 / 194.75-288.73 / 38
 show as blank columns. The radio's squelch still runs, so it may unmute on strong carriers.
 """
 import argparse
-import os
 import shutil
 import struct
 import sys

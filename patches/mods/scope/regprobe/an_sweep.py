@@ -1,5 +1,5 @@
 """an_sweep.py OUT.json: each config's sweeps vs the reference (both floor-relative)."""
-import os as _os, sys as _sys
+import os as _os
 HERE = _os.path.dirname(_os.path.abspath(__file__))
 
 import json, sys, statistics as st

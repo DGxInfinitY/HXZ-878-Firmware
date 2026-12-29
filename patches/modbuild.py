@@ -52,7 +52,6 @@ other mods' handlers are bypassed (they jump to `stock`).
 """
 import hashlib
 import importlib.util
-import shutil
 import struct
 import subprocess
 import sys

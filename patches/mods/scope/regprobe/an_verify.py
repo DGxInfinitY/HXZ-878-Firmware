@@ -1,5 +1,5 @@
 """an_verify.py OUT.json [TOL]: per variant, how soon readings match the stock baseline's truth (relative to the floor)."""
-import os as _os, sys as _sys
+import os as _os
 HERE = _os.path.dirname(_os.path.abspath(__file__))
 
 import json, sys, statistics as st

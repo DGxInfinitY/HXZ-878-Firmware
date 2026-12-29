@@ -28,7 +28,7 @@ from pathlib import Path
 from capstone import CS_ARCH_ARM, CS_MODE_THUMB, Cs
 from keystone import KS_ARCH_ARM, KS_MODE_THUMB, Ks
 from unicorn import UC_ARCH_ARM, UC_MODE_THUMB, Uc
-from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_SP, UC_ARM_REG_CPSR
+from unicorn.arm_const import UC_ARM_REG_PC, UC_ARM_REG_SP
 import unicorn.arm_const as A
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
