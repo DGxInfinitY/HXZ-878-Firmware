@@ -302,6 +302,7 @@
 0801cb26 gps_task_step
 0801cfa0 nmea_rx_char
 0801d2a0 gps_rx_process
+0801e372 gps_fmt_latlon
 0801e9ba vfo_freq_apply
 0801e9ce vfo_freq_digit_entry
 080203b6 tmr_10ms_soft_timers
@@ -506,12 +507,17 @@
 08059fba zone_quick_picker_open
 0805a2d4 power_switch_poll_boot
 0805a382 dualwatch_enabled
+0805b560 dmr_rx_text_dispatch
 0805b61c dmr_msg_sent_done
+0805bb5a qx_distance_autopoll
 0805c0fc dmr_repeater_wake_retry
+0805c574 qx_gps_reply_send
 0805c7cc dmr_mbox_wait
 0805c7ee task_p11_event_handler
 0805d6d0 event_task_create
 0805d784 p11_mbox_post
+0805d8f2 qx_cmd_parse
+0805d9fe dmr_msg_start
 0805e76c rf_reg05_class_uhf
 0805e7f4 rf_reg05_class_vhf
 0805e870 at1846_reset_wait_id
@@ -957,6 +963,7 @@
 0808eb2a sct_data_reasm_copy
 0808ee4a sct_peer_id_set
 0808eff2 sct_data_hdr_parse
+0808f446 dmr_csbk_match
 0808f702 sct_data_id_match
 0808f840 sct_data_short_msg_verify
 0808f980 sct_data_short_reasm_copy
