@@ -45,6 +45,12 @@ extern volatile uint8_t  screen_id;
 extern volatile uint8_t  key_code;
 extern volatile uint8_t  key_post_code;            /* key_post_wait posts this to p10 */
 void key_post_wait(void);
+extern volatile uint8_t  key_long_press;           /* 1 = this key event is a long press or its repeat */
+extern volatile uint8_t  key_matrix_now;           /* matrix key held right now, 0 = none (~10 ms refresh) */
+void encoder_poll(void);                           /* p14: posts pending knob detents as keys 0x11/0x12 */
+void quick_picker_close(void);                     /* screens 0x0E/0x0F back to standby (or the running DMR call) */
+extern volatile uint8_t  popup_id;                 /* stock popup drawn over any screen, 0 = none */
+extern volatile uint8_t  factory_test_mode;
 extern volatile uint8_t  radio_settings[256];
 extern volatile uint32_t disp_dirty_bits;
 extern volatile uint16_t ui_fg_color, ui_bg_color;

@@ -329,3 +329,5 @@
 20000D24 dmr_tx_slots_done      u8     # 1 = dmr_tx_bursts slots sent: unkey
 20001144 sct_data_cleanup_tmr   u16    # 10 ms ticks; 300 set by sct_data_cleanup_arm at data TX start and on received data headers (dmr_sms_proto 1/4); at 1 sct_data_cleanup_poll resets the receiver, even mid-packet
 20001266 dmr_data_tx_ident      u16    # IP identification counter of outgoing text packets and receipts; dmr_data_rx_verify wants a receipt to carry this - 1
+200008FD key_matrix_now         u8     # keypad_scan: matrix key held right now (key codes, 0 = none), refreshed every ~10 ms; long presses that stock doesn't post are timed from it
+200008FC key_matrix_prev        u8     # keypad_scan: key_matrix_now of the previous scan

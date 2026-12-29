@@ -30,15 +30,15 @@ build "debug channel v2 (on r1) D878UV" 52ad22053fbfa64615bada2bbf5242b5e9630430
 build "debug channel v2 (on r1) D878UVII" 86b9c9bcefbb89b3040be348ebcf0b9cb0c5bffd45940f6c8f073f9889aa0749 \
 	"$ROOT/out/D878UVII_V4.00_bandunlock_r1_dbg2/D878UVII_V4.00_bandunlock_r1_dbg2.bin" "$PY" "$ROOT/patches/mkpatch_debug.py" uvii
 build "mods: baseline + capture" 84edf634835ba1380fcc2cc874fd10153c130768615358e304dfb59b0ab9a58c \
-	"$ROOT/out/D878UV_V4.00_base+capture/D878UV_V4.00_base+capture.bin" "$PY" "$ROOT/patches/modbuild.py" capture
+	"$ROOT/out/D878UV_V4.00_nosnake_base+capture/D878UV_V4.00_nosnake_base+capture.bin" "$PY" "$ROOT/patches/modbuild.py" --no-snake capture
 build "mods: baseline + aprs_rx" 1685f066c751b5d8bf9ee0e9c59a85890726560cb10944901d2b9d9f43a70aa6 \
-	"$ROOT/out/D878UV_V4.00_base+aprs_rx/D878UV_V4.00_base+aprs_rx.bin" "$PY" "$ROOT/patches/modbuild.py" aprs_rx
+	"$ROOT/out/D878UV_V4.00_nosnake_base+aprs_rx/D878UV_V4.00_nosnake_base+aprs_rx.bin" "$PY" "$ROOT/patches/modbuild.py" --no-snake aprs_rx
 build "mods: baseline + aprs_rx + scope" 39fc166a8d931eab2f9b11706205e0fac092ed3e3a8fc0983d966867499a0dd8 \
-	"$ROOT/out/D878UV_V4.00_base+aprs_rx+scope/D878UV_V4.00_base+aprs_rx+scope.bin" "$PY" "$ROOT/patches/modbuild.py" aprs_rx scope
+	"$ROOT/out/D878UV_V4.00_nosnake_base+aprs_rx+scope/D878UV_V4.00_nosnake_base+aprs_rx+scope.bin" "$PY" "$ROOT/patches/modbuild.py" --no-snake aprs_rx scope
 build "mods: baseline + ais" 182fb27e6dc1d4c4052cdf49e95abc4c6ebc232706626738c40f7add9b31f745 \
-	"$ROOT/out/D878UV_V4.00_base+ais/D878UV_V4.00_base+ais.bin" "$PY" "$ROOT/patches/modbuild.py" ais
+	"$ROOT/out/D878UV_V4.00_nosnake_base+ais/D878UV_V4.00_nosnake_base+ais.bin" "$PY" "$ROOT/patches/modbuild.py" --no-snake ais
 build "mods: baseline + tnc + ais + scope (chained hooks)" 10faaad8374ad8dc27dd3c6f823c800cc2d45567dc9dec318c38bc9c1ae3065d \
-	"$ROOT/out/D878UV_V4.00_base+tnc+ais+scope/D878UV_V4.00_base+tnc+ais+scope.bin" "$PY" "$ROOT/patches/modbuild.py" tnc ais scope
+	"$ROOT/out/D878UV_V4.00_nosnake_base+tnc+ais+scope/D878UV_V4.00_nosnake_base+tnc+ais+scope.bin" "$PY" "$ROOT/patches/modbuild.py" --no-snake tnc ais scope
 for model in uv uvii; do
 	check "mods $model: tnc ais scope knobmenu fastscan scanstay selfflash (each test emulated on the $model image)" \
 		"$PY" -I "$ROOT/patches/modbuild.py" --model $model tnc ais scope knobmenu fastscan scanstay selfflash
@@ -47,6 +47,8 @@ for model in uv uvii; do
 	check "mods $model: the same with dmrmodem" \
 		"$PY" -I "$ROOT/patches/modbuild.py" --model $model tnc ais scope knobmenu fastscan scanstay dmrmodem selfflash
 done
+check "snake: a whole board played to the end (without any other mod)" \
+	env D878_SNAKE_FULL=1 "$PY" "$ROOT/patches/modbuild.py" snake
 check "dmrmodem.py: packets, texts, TCP filter, sending rules (host code)" "$PY" "$ROOT/tools/dmrmodem.py" selftest
 check "mods uv --hw-aprs: tnc on board frames (no demod hooks)" \
 	"$PY" -I "$ROOT/patches/modbuild.py" --hw-aprs tnc selfflash

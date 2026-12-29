@@ -123,6 +123,11 @@ static const uint16_t PAL[16] = {
     0x07FF, 0x07EF, 0x07E0, 0x5FE0, 0xAFE0, 0xFFE0, 0xFD20, 0xF800,
 };
 
+/* chained hooks: the next mod's handler, or the stock function (modbuild.py "Hook chaining") */
+extern void scope_next_key(void);
+extern void scope_next_ptt(void);
+extern void scope_next_render(void);
+
 /* ---------------- helpers ---------------- */
 static int running(void) { return S->magic == MAGIC && S->state == ST_RUN; }
 
@@ -673,7 +678,7 @@ void scope_key(void)
         return;
     }
     if (!running() || screen_id != SCOPE_ID) {
-        ui_key_handler();
+        scope_next_key();
         return;
     }
     ui_activity_wake();                           /* stock does this first: backlight, power save */
@@ -702,7 +707,7 @@ void scope_ptt(void)
 {
     if (S->magic == MAGIC && S->state != ST_IDLE)
         exit_now(0);                              /* scan halted, radio restored, then stock TX */
-    ptt_press();
+    scope_next_ptt();
 }
 
 /* ---------------- display (task_p12) ---------------- */
@@ -710,13 +715,13 @@ void scope_render(void)
 {
     install();
     if (!running()) {
-        ui_render();
+        scope_next_render();
         return;
     }
     if (screen_id != SCOPE_ID) {                  /* stock took the screen (call alert, popup) */
         S->to_standby = 0;
         S->state = ST_STOP;
-        ui_render();
+        scope_next_render();
         return;
     }
     uint8_t e, d = S->dirty;

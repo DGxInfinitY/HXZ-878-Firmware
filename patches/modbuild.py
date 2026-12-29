@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a firmware image = baseline (band-unlock r1 + debug channel) + any set of mods.
 
-    .venv/bin/python -I patches/modbuild.py [--model uvii] [--hw-aprs|--no-hw-aprs] MOD [MOD...]  -> out/D878UV_V4.00_base+MOD+.../
+    .venv/bin/python -I patches/modbuild.py [--model uvii] [--hw-aprs|--no-hw-aprs] [--no-snake] MOD [MOD...]  -> out/D878UV_V4.00_base+MOD+.../
     .venv/bin/python -I patches/modbuild.py --list
 
 --model uvii builds for the D878UVII: same mods, same UV addresses in mods and annotations/, translated
@@ -9,6 +9,8 @@ by patches/model.py (hook sites, firmware symbols, stock RAM end); emulation tes
 --hw-aprs / --no-hw-aprs: the radio has the APRS board (default: yes on the UVII, no on the UV; a few
 UVs have it too). With it, hooks marked sw_aprs=True are left out, sources see HW_APRS=1, a mod with
 HW_APRS_REFUSE is refused, RAM_HW_APRS (if a mod has it) replaces RAM, and the output directory gets "_hwaprs"/"_swaprs" when that isn't the model's default.
+The mods in DEFAULT_MODS go into every image without being named, last in the table; --no-<name> leaves
+one out, and the output directory then gets "_no<name>".
 
 Baseline: out/D878UV_V4.00_bandunlock_r1_dbg2 (patches/mkpatch_bandunlock.py uv, then
 patches/mkpatch_debug.py; for the UVII both with uvii); those two stay in place in dead library code and are always present.
@@ -83,6 +85,7 @@ AREA_END = 0x080F5800            # firmware's own SPI->flash copy area starts he
 CODE0 = 0x080E7C00
 MAGIC = b"D878MODS"
 FORMAT = 1
+DEFAULT_MODS = ["snake"]         # in every image unless --no-<name>
 MAX_MODS = (CODE0 - AREA - 16) // 32
 RAM_END = 0x20018000                            # mod RAM: from the image's initial SP (stock RAM end) to here
 BOOT0, BOOT_END = 0x200018A0, 0x20001F00        # AppTaskStart stack bottom; ~400 B margin below its boot high-water
@@ -153,8 +156,12 @@ def compile_mod(m, tmp, hw_aprs=False):
 def main():
     args = sys.argv[1:]
     model, hw = "uv", None
-    while args[:1] and args[0] in ("--model", "--hw-aprs", "--no-hw-aprs"):
-        if args[0] == "--model" and len(args) >= 2:
+    left_out = []
+    while args[:1] and args[0] in ("--model", "--hw-aprs", "--no-hw-aprs", *("--no-" + d for d in DEFAULT_MODS)):
+        if args[0][5:] in DEFAULT_MODS:
+            left_out.append(args[0][5:])
+            args = args[1:]
+        elif args[0] == "--model" and len(args) >= 2:
             model, args = args[1], args[2:]
         else:
             hw, args = args[0] == "--hw-aprs", args[1:]
@@ -169,6 +176,10 @@ def main():
         return
     if not args or any(a.startswith("-") for a in args) or len(set(args)) != len(args):
         sys.exit(__doc__)
+    if set(args) & set(left_out):
+        sys.exit("%s: both named and left out" % ", ".join(sorted(set(args) & set(left_out))))
+    named = [a for a in args if a not in DEFAULT_MODS] or args
+    args = args + [d for d in DEFAULT_MODS if d not in args and d not in left_out]
     if len(args) > MAX_MODS:
         sys.exit("at most %d mods" % MAX_MODS)
 
@@ -287,7 +298,8 @@ def main():
         print("%-12s emulation OK: %s" % (L["name"], r))
 
     tag = "" if hw_aprs == hw_default else ("_hwaprs" if hw_aprs else "_swaprs")
-    out = hcfg.OUT / ("%s%s_base+" % (stem.rsplit("_", 1)[0], tag) + "+".join(args))
+    tag += "".join("_no" + d for d in DEFAULT_MODS if d in left_out)
+    out = hcfg.OUT / ("%s%s_base+" % (stem.rsplit("_", 1)[0], tag) + "+".join(named))
     out.mkdir(parents=True, exist_ok=True)
     binname = out.name + ".bin"
     (out / binname).write_bytes(img)

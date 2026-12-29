@@ -11,11 +11,11 @@ RAM = 2840                        # struct state (2560 B waterfall history, floo
 RAM_BOOT = 1152                   # scan task stack (dead AppTaskStart stack, free after boot); hwtest high-water 328 B
 SOURCES = ["scope.c"]
 HOOKS = [
-    dict(site=0x080124E2, orig="fef712fd", asm="bl {scope_key}",
+    dict(site=0x080124E2, orig="fef712fd", asm="bl {scope_key}", next="scope_next_key", stock="ui_key_handler",
          why="task_p10_keys_ui -> ui_key_handler: scope owns the keys while open; installs key_fn_table[55]"),
-    dict(site=0x080124CE, orig="18f0d9fa", asm="bl {scope_ptt}",
+    dict(site=0x080124CE, orig="18f0d9fa", asm="bl {scope_ptt}", next="scope_next_ptt", stock="ptt_press",
          why="task_p10_keys_ui -> ptt_press: hand the RF back (scan stopped, radio restored) before TX"),
-    dict(site=0x080427E4, orig="fff7b8fb", asm="bl {scope_render}",
+    dict(site=0x080427E4, orig="fff7b8fb", asm="bl {scope_render}", next="scope_next_render", stock="ui_render",
          why="task_p12_display -> ui_render: draw the scope screen (0x22) under lcd_bus_sem"),
     # Key function 55 "Predicting" (the scope's entry) is hidden by stock in every key picker and
     # scrubbed from the settings at load; these four byte patches make it selectable and keep it.

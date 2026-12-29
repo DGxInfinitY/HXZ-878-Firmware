@@ -500,8 +500,10 @@
 080598ca menu_L11_ev4_nop
 080598cc menu_L11_enter
 080598dc menu_L11_back
+0805990c quick_picker_close
 080599f8 menu_key_back
 08059ab8 menu_open
+08059fba zone_quick_picker_open
 0805a2d4 power_switch_poll_boot
 0805a382 dualwatch_enabled
 0805b61c dmr_msg_sent_done
