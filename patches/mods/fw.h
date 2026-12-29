@@ -146,6 +146,19 @@ extern volatile uint8_t  aprs_preamble_flags;     /* APRS setting: flags before 
 extern volatile uint32_t tx_freq_10hz;
 void aprs_build_tx_frame(void);
 
+/* --- volume (patches/mods/finevol/OVERVIEW.md) --- */
+extern volatile uint32_t vol_knob_avg, vol_knob_last;
+extern volatile uint8_t  vol_level_cur;            /* what battery_monitor_step compares with; 0xFF = refresh */
+extern volatile uint8_t  vol_level;                /* 0-15, everything else reads this */
+extern volatile uint8_t  vol_pc_override;
+extern volatile uint8_t  earphone_plugged;
+extern volatile uint8_t  bt_factory_test;
+extern const volatile uint8_t vol_gain_idx[135];   /* [Max Vol 0-8][level-1] -> vol_gain_code index */
+extern const volatile uint8_t vol_gain_code[36];   /* codec gain codes, -6..+29 dB */
+void battery_volume_init(void);
+uint32_t vol_knob_level(void);                     /* 0-15; changes vol_knob_avg */
+void vol_level_set(uint32_t level);                /* popup + vol_level_apply */
+
 /* --- menus (docs/ui.md) --- */
 extern const char *const *volatile list_items;
 extern volatile uint32_t list_count;

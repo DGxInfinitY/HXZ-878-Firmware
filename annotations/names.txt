@@ -246,6 +246,7 @@
 0800f72a fm_chip_init
 0800f762 fm_set_volume
 0800f784 fm_tune
+0800f8a0 fm_radio_is_on
 0800fcf0 clk_restore_pll_120mhz
 0800fd44 clk_sysclk_to_hse_pll_off
 0800fe28 power_off_enter_stop
@@ -439,6 +440,7 @@
 0803ca58 paint_alert
 0803cd72 paint_test_item
 0803f830 paint_standby
+0804179a popup_paint
 08041f58 ui_render
 080427c8 task_p12_display
 080427ea display_task_create
@@ -693,6 +695,7 @@
 08071266 bt_task_step
 08071298 task_p4_bt_uart4
 080712a2 bt_task_create
+080718f4 bt_volume_send
 08071d22 bt_probe
 080729f4 bt_rx_frame_start
 08072a96 bt_rx_frame_byte
@@ -782,7 +785,12 @@
 0807b94c accel_read_reg
 0807b9e8 accel_write_reg
 0807bb12 adc_dma_init_pc0_audio_pc1_batt
+0807bc0c battery_volume_avg_reset
+0807bcc2 vol_level_apply
+0807bd1e vol_level_set
+0807bd9c vol_knob_level
 0807bdd2 battery_monitor_step
+0807c038 battery_volume_init
 0807c2c0 EXTI0_IRQHandler
 0807c352 EXTI9_5_IRQHandler
 0807c3d6 encoder_poll
@@ -842,6 +850,8 @@
 080829be sct_key_push_active
 08082b5a dmr_called_id_from_contact
 0808311c dmr_freq_cal_send
+08083c52 digi_spk_gain_update
+08083cfc vol_codec_gain_send
 08084200 sct_key_provision_all
 08084466 sct_key_init
 08084682 sct_wake_pin_set

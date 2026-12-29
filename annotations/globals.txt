@@ -376,3 +376,12 @@
 2000F4BC test_dsp_eq_coef       u8[30] # factory test items F1-A0..F3-B2 (docs/factory_test.md), cal block +0x5C0
 20000F5C aprs_src_ssid          u8
 2000229C tone5_tx_rec           u8[32] # 5-tone sequence to send, layout of the encode records at NAND 0x24C0000: +1 standard, +2 ID length, +3 tone ms, +4 ID digits (BCD)
+20001058 vol_knob_avg           u32    # knob ADC average of 4; vol_knob_level subtracts 0x78 in place between the end stops
+2000105C vol_knob_last          u32    # vol_knob_avg at the last level change; going down needs 50 counts less
+20001062 vol_level_cur          u8     # level battery_monitor_step compares with; 0xFF = apply again without a popup
+20001063 vol_level              u8     # volume 0-15 for everything else: amp mute at 0, beeps, FM chip, BT, volume popup
+200010E2 vol_pc_override        u8     # 1 = level set by a PC test command, knob ignored
+20000B4C earphone_plugged       u8     # PA13 low (keypad_scan); selects Ear Max Vol instead of Max Vol Level
+20000F22 bt_factory_test        u8     # BHT factory test mode; volume forced to 15
+080DDBE4 vol_gain_idx           u8[135] # [Max Vol 0-8][level-1] -> vol_gain_code index
+080DDAB6 vol_gain_code          u8[36] # codec headphone gain, 6-bit two's complement: -6..+29 dB in 1 dB steps

@@ -65,6 +65,21 @@ you stop a memory scan. With the mod, the radio stays on the channel the scan wa
   channel the scan is parked on. `tools/scanlist.py show` lists your scan lists with their setting, and
   `tools/scanlist.py revert 1 --yes` sets *Selected + TalkBack* on all of them (the radio reboots).
 
+## Finer volume control
+
+Build the `finevol` mod into your image and flash it. Stock firmware splits the volume knob into 15 steps plus mute,
+and they are uneven: 1 dB apart near the top, up to 9 dB apart near the bottom. With the mod every step is 1 dB.
+
+- The number of steps depends on **Max Vol Level** (or **Ear Max Vol** with an earphone plugged in):
+
+  | Setting | Indoor, 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+  |---|---|---|---|---|---|---|---|---|
+  | Steps | 21 | 24 | 26 | 28 | 30 | 32 | 34 | 36 |
+
+- The quietest step, the loudest step and mute are the same as before. The middle of the knob's travel is quieter
+  than it was, because the volume now rises evenly instead of mostly in the first part of the turn.
+- FM broadcast radio and Bluetooth audio keep the stock steps.
+
 ## APRS receive
 
 Build the `aprs_rx` mod into your image and flash it (`tnc` includes it). Any 878UV then decodes analog APRS
