@@ -14,6 +14,10 @@
 *.CDD
 *.cdd
 
+# Codeplugs (CPS files): personal data
+*.rdt
+*.RDT
+
 # Third-party reference material (copyrighted datasheets, vendor sources): scripts/fetch_refs.sh
 /docs/ref/*
 # ...except our own write-up of the SCT3258 protocol (committed)
