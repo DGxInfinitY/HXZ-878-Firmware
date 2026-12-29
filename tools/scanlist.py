@@ -5,7 +5,7 @@ reboots at the end of each run).
   scanlist.py show                       list the scan lists in use: name, revert, priority, members
   scanlist.py revert VALUE [N..] --yes   set Revert Channel on lists N.. (1-based; default: all in use)
 
-Revert Channel (scan list header +0xE; ptt_press -> FUN_080639c2 switches on it during a memory scan):
+Revert Channel (scan list header +0xE; ptt_press -> scan_ptt_revert switches on it during a memory scan):
   0 Selected, 1 Selected + TalkBack, 2 Priority Ch 1, 3 Priority Ch 2, 4 Last Called, 5 Last Used,
   6 Priority Ch 1 + TalkBack, 7 Priority Ch 2 + TalkBack.
 

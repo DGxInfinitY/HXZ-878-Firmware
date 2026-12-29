@@ -8,7 +8,7 @@ unknown. The UVII hasn't been checked pin by pin. "Pull-up" inputs are active lo
 
 `GPIO_*` calls take a pin *mask*, not a number: `1` = pin 0, `2` = pin 1, `8` = pin 3.
 
-**No SWD while the app runs:** `FUN_08020d58` (GPIO init) disables the debug port (`AFIO_MAPR` SWJ_CFG =
+**No SWD while the app runs:** `gpio_init` (GPIO init) disables the debug port (`AFIO_MAPR` SWJ_CFG =
 100, read back live) and reuses PA13/PA14 as inputs. To attach a debugger, connect under reset or stay
 in the bootloader.
 
@@ -59,7 +59,7 @@ in the bootloader.
 |---|---|---|---|
 | PE7–PE14 | out | LCD data, **shared with the keypad columns** | HW |
 | PB10 / PB11 / PB12 / PB13 | out | LCD D/CX / RST / CS / WR | HW |
-| PB11 at boot | in, pull-down | Sampled before the LCD starts (`FUN_0807cba0`); selects one of two backlight tables, so probably a panel type strap | code |
+| PB11 at boot | in, pull-down | Sampled before the LCD starts (`backlight_strap_read`); selects one of two backlight tables, so probably a panel type strap | code |
 | PB0 | TIM8 CH2N PWM | LCD backlight, high = on (`backlight_on`) | HW |
 | PB8 / PB14 / PB15 / PA15 | bit-banged | SPI NAND CS / CLK / MOSI / MISO. Fast reads use PB15 as a second data line | HW (CS), code |
 | PA11 / PA12 | USB peripheral | USB D− / D+ | HW |

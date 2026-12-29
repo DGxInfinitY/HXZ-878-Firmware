@@ -1,6 +1,6 @@
 // Make RAM globals first-class in the decompiler:
 //  1. flash block -> name FLASH, r-x (so the decompiler trusts literal-pool constants and folds
-//     `*DAT_08011204` into a direct global access),
+//     `*DAT_xxxxxxxx` into a direct global access),
 //  2. RAM block -> initialized from out/sram_init.bin (tools/raminit.py), writable,
 //  3. every literal-pool word read by a pc-relative load whose value is in RAM/PERIPH/SCS
 //     -> typed as a pointer (creates the reference, so globals get xrefs) and marked constant

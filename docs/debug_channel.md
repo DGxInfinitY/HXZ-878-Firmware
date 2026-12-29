@@ -81,7 +81,7 @@ tools/radio.py call 0x0807F53E 0x20017f00 --yes # call a function (here pc_be32)
 Key codes: 0x0D Menu, 0x0E Exit, 0x0F Up, 0x10 Down, 1–10 digits, 0x0B/0x0C probably `*`/`#`,
 0x13–0x17 programmable keys. The first key after the radio has idled only wakes the backlight,
 exactly like a real press. `key` works by writing the code to `key_post_code` (0x20000901) and
-calling `FUN_08028F50`, which posts it to the UI task's mailbox and waits until the UI has handled
+calling `key_post_wait`, which posts it to the UI task's mailbox and waits until the UI has handled
 it.
 
 From Python, `import radio; r = radio.Radio()` gives `r.peek(addr, n)`, `r.poke(addr, data)`,
@@ -114,7 +114,7 @@ All fields little-endian; the request buffer is word aligned, so offsets 4 and 8
   lost; flash is untouched). `radio.py` adds host-side guards: peeks only in flash/SRAM/peripheral
   ranges and pokes only in SRAM unless you pass `--any`, and `--yes` on anything that writes or calls.
 - Calls run in the USB task (priority 3, above the UI and DMR tasks). Prefer the firmware's own
-  locked wrappers (e.g. the semaphore-protected AT1846S register wrapper `FUN_0806199A`) over raw
+  locked wrappers (e.g. the semaphore-protected AT1846S register wrapper `at1846_write_reg_locked`) over raw
   drivers, which can collide with another task using the same bus.
 - Reads while the radio is transmitting are fine; don't call anything that keys the transmitter
   unless you mean to.

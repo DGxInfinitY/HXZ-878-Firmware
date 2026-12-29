@@ -8,7 +8,7 @@ V4.00 MCU. The QX text layer has its own detailed write-up in [dmr_qx_commands.m
 ## DMR control commands (CSBK)
 
 A CSBK is a single-burst DMR control message. `sct_data_rx_parse` copies the first 4 bytes into
-`DAT_20012DA6` and calls `dmr_csbk_match` (`0808F446`), which compares them byte-for-byte against a
+`dmr_csbk_buf` and calls `dmr_csbk_match` (`0808F446`), which compares them byte-for-byte against a
 fixed template table at `0x080DE598` and returns an internal code; `dmr_rx_event_sm` (`080671F8`)
 maps the code to an action.
 
@@ -19,7 +19,7 @@ maps the code to an action.
 | `9D 10 00 01` | **remote monitor** — radio keys up and transmits live mic audio | `radio_settings[0x3E]` Remote Monitor — **off** |
 | `9F 10 00 00` | radio check / call alert — beep + display | ungated |
 
-All of the above are also disabled in region / professional-lock mode (`region_info[0] != 0`). The
+Kill is stored in `region_info[0]` (factory block, survives a reboot). The
 match verifies only the command signature, not the sender's DMR ID.
 
 ## DMR text commands (QX CMD) and messages
@@ -33,7 +33,7 @@ goes to `qx_cmd_parse` → `dmr_rx_text_dispatch`:
 - `QX CMD 009` — display a received position.
 - plain SMS — stored and displayed.
 
-No sender authentication, and all disabled in region-lock mode.
+No sender authentication. A killed radio (`region_info[0]`) ignores all of them.
 
 ## DMR calls
 
@@ -54,26 +54,34 @@ one of three TIM6/ADC sampling modes:
 | 3 | zero-cross period | `sigdec_start_period_count` → `sigdec_poll` → `sigdec_period_analyze` / `_classify` / `_accumulate` / `_finalize` / `sigdec_seq_complete` |
 
 `tim6_audio_zero_cross_period` (in `TIM6_IRQHandler`) measures audio periods into `audio_zc_periods`;
-`sigdec_period_classify` maps a period to a tone digit via the selected standard (`radio_settings[0x2C]`,
-freq table `0809FDC8`). On a completed decode, `sigdec_match_action` (`0800A94C`) drives the channel's
-**Decode Response**: an alert beep and the decoded ID on screen, and — only if the channel is set to
-"Beep & Respond" (off by default) — an auto-ID transmit of the radio's *own* ID tones.
+`sigdec_period_classify` maps a period to a tone digit via the 5-tone standard of the selected side
+(`tone5_std_get`, period table `0809FDC8`). A call to the radio's own ID alerts and shows the ID and, if
+the Decode Response is "Beep & Respond", sends its own ID back (`sigdec_seq_complete` → `tone5_send_start`).
 
-**The analog decoder reads no "Function Option" and has no path to stun/kill/monitor.** The
-CPS exposes Remotely-Kill/Stun code fields and a Function-Option list in the signalling block
-(`0x024C0000`), but those are used on the **encode** side — the codes this radio *sends* to command
-another radio. On receive, analog decode is paging / alert / caller-ID only.
+**DTMF and 5-tone can kill, stun and wake the radio**, if the codes are programmed. The same codes are
+used for sending and for receiving:
+
+| Signalling | Handler | Code |
+|---|---|---|
+| DTMF | `dtmf_rx_done` → `dtmf_rx_kill_check`, `dtmf_rx_stun_check` | `dtmf_kill_code`, `dtmf_stun_code` (NAND `0x24C10B0` / `0x24C10C0`); either code + `#` wakes |
+| 5-tone | `tone5_rx_done` → `tone5_rx_function` | the 16 information IDs at NAND `0x24C0D00` (`tone5_info`); the entry's Function Option picks squelch off, call all, alarm, **kill**, **stun**, **wake** or message group |
+
+- **Kill** sets `region_info[0]`, **stun** sets `region_info[1]` (PTT blocked). Both are saved to the factory
+  block, so they survive a reboot. Wake clears both; so does ending a PC read or write session.
+- Conditions: an analog channel whose optional signalling is DTMF / 5-tone, and a matching code. The factory
+  default has none (DTMF codes empty, 5-tone entries zero). On a channel whose squelch mode is 3
+  (`rf_chan_rec[0x19] >> 4`), `sig_rx_accept` also wants the CTCSS/DCS match.
+- The Remote Stun&Kill setting (`radio_settings[0x3C]`) is **not** checked on this path. To be safe, leave the
+  codes empty.
+- No analog remote monitor. 2-tone was not traced for these functions.
 
 CTCSS / DCS sub-audible squelch is separate and handled in the AT1846S hardware.
 
 ## Summary — the sharp end
 
 - **Can make the radio transmit:** remote monitor (live audio, off by default); GPS position reply
-  (`QX CMD 003`/`004`); call-alert ack; analog auto-ID respond (off by default).
-- **Can disable the radio:** DMR kill / stun only — off by default, DMR only.
-- **Cannot:** be stunned, killed or monitored over analog; be reprogrammed over the air (no receive
-  path writes settings or calibration to NAND).
-
-The asymmetry is deliberate: the radio *encodes* the full Stun/Kill/Monitor/Call command set to
-control other radios, but on receive it acts only on DMR control commands (all off by default), while
-its analog decoder does paging/alert/caller-ID and nothing that changes radio state.
+  (`QX CMD 003`/`004`); call-alert ack; analog auto-ID respond.
+- **Can disable the radio:** DMR kill (off by default), and DTMF / 5-tone kill and stun (no setting, but only
+  with codes programmed).
+- **Cannot:** be monitored over analog; have its codeplug rewritten over the air. The only thing a received
+  command was seen to save is the kill / stun state in the factory block.

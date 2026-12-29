@@ -9,7 +9,7 @@ DMR/analog handhelds, from Linux:
 
 - **A scripted Ghidra project**: one command imports the stock V4.00 firmware and applies all
   shared annotations (~700 function names, ~60 typed RAM globals, memory map, recovered functions),
-  so the decompiler reads `if (screen_id == 0xd) menu_open();` instead of `*DAT_08011204 == '\r'`.
+  so the decompiler reads `if (screen_id == 0xd) menu_open();` instead of `*DAT_xxxxxxxx == '\r'`.
 - **A headless Ghidra service** with a small HTTP API, and command-line tools on top of it
   (decompile, xrefs, call sweeps, menu maps, renaming) that work well from scripts and LLM agents.
 - **Patch builders** that assemble, place and **emulate** firmware patches before writing an image:

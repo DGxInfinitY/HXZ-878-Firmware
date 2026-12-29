@@ -13,7 +13,7 @@
 void knob_post(void)
 {
     uint8_t s = screen_id;
-    /* 0x0D menu (menu_key_updown), 0x0F quick list picker, 0x1C (Up/Down -> FUN_0804bb72) */
+    /* 0x0D menu (menu_key_updown), 0x0F quick list picker, 0x1C (Up/Down -> datetime_edit_step) */
     if (s == 0x0D || s == 0x0F || s == 0x1C)
         key_post_code = key_post_code == KNOB_CW ? KEY_DOWN : KEY_UP;
     key_post_wait();

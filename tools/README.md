@@ -42,6 +42,7 @@ work on the DMR baseband chip's firmware: `scripts/sct main trace 0834`.
 | `callsweep.py` | every call to a function, with its constant arguments |
 | **Name** (saved in `annotations/`) | |
 | `ren.py` | rename functions; run `names_snapshot.py` afterwards |
+| `check_names.py` | fails on unnamed functions and globals in docs, code and annotations (part of the selftest) |
 | `names_snapshot.py` | save the project's function names and boundaries |
 | `glob.py` | name RAM globals |
 | `note.py` | add a comment |

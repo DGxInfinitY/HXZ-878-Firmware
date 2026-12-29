@@ -180,7 +180,7 @@ class Radio:
         return out
 
     def key(self, code):
-        """Same as keypad_scan: key code -> 0x20000901, FUN_08028F50 posts it to the UI task's mailbox
+        """Same as keypad_scan: key code -> 0x20000901, key_post_wait posts it to the UI task's mailbox
         and blocks until task_p10_keys_ui has handled it (so the reply means the key is done)."""
         self.poke(0x20000901, bytes([code]))
         self.call(0x08028F50)

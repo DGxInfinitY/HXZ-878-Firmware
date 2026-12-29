@@ -74,7 +74,7 @@ be last) or remaps visible→logical index with a per-menu function (`menu_top_v
 pushed on the path.
 
 **Shared list widget**: cursor 0x20000AD4, previous cursor 0x20000AD8, window top 0x20000B04
-(4 visible rows; scrolling keeps the cursor in the window), layout 0x20000ADC..0x20000AEC.
+(4 visible rows; scrolling keeps the cursor in the window), layout `list_icon_addr`..`list_icon_stride` (0x20000ADC..0x20000AEC).
 Up/down post `0x20000 | 4 | 0x20<<row(old) | 0x20<<row(new)` (only the two changed rows are
 repainted) or `0x1E1` (whole list). `paint_menu` 0x0803A3D0 draws title bar (y 0–0x11),
 4-row list (y 0x12–0x69), softkey bar (y 0x6A–0x7F).
@@ -100,7 +100,7 @@ repainted) or `0x1E1` (whole list). `paint_menu` 0x0803A3D0 draws title bar (y 0
 Top menu: desc 0x080A2430 (analog channel) / 0x080A23C0 (digital channel):
 `0 Book|Talk Group, 1 SMS, 2 Call Log, 3 Zone, 4 Scan, 5 Roaming, 6 Settings, 7 Record,
 8 GPS, 9 Digi Moni, 10 BT, 11 APRS`. `menu_top_hide_count` drops items for analog
-channels, units with no BT (`FUN_08072BCC`), and `FUN_080704A2`.
+channels, units with no BT (`bt_board_present`), and more items in professional work mode (`work_mode_is_pro`: `radio_settings[0x34]`).
 
 Settings (path[0]=6): `Radio Set / Chan Set / Device Info` (0x080A5C78; the variant without
 Chan Set is 0x080A5C98).
@@ -200,7 +200,7 @@ Dispatch (`ui_key_handler`, outside menus/pickers 0x0D–0x0F; `pf_key_function_
 - **momentary IDs** (`pf_function_is_momentary`: 9 Sub PTT, 12 Alarm, 18 Monitor, 46 TBST Send):
   press → `key_fn_table[id]`, **release** (`key_press_state` 0) → `key_fn_table[57 + id]`
 - entries 57–111 that aren't release handlers, and ID 55 "Predicting", are `key_pf_nop` (it only
-  clears 0x20000066, the "key handled" state).
+  clears `tone_pending`, so the key makes no beep).
 
 Because the table is in RAM, a mod can add or replace a key function by storing one pointer; no code
 hook is needed for the dispatch itself.

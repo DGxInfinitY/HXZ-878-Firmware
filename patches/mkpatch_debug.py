@@ -12,7 +12,7 @@ checks every patched span against that model's stock bytes.
 
 Hook: usb_pc_link_step's only `bl pc_cmd_dispatch` (0x08081186) becomes `bl dbg_hook`.
 dbg_hook looks at the request in 0x2000D5A8 (length u16 at 0x20001090). If byte1 is 'd' and byte0 is
-D0/D1/D2 with the exact expected length, it handles it and replies via FUN_0807CFB2(len) (the
+D0/D1/D2 with the exact expected length, it handles it and replies via pc_reply_send(len) (the
 dispatcher's own reply path); anything else tail-calls the original pc_cmd_dispatch unchanged.
 It runs before the session gate, so it works in normal operation (no PROGRAM, no PC-MODE screen,
 no END reboot). Boot path and PTT+PF3 update mode are untouched (they run before any USB traffic).
@@ -64,7 +64,7 @@ FALSE_POS = (0x0800644E, 0x080064EA)
 HOOK_SITE = 0x08081186          # bl pc_cmd_dispatch inside usb_pc_link_step
 HOOK_BYTES = bytes.fromhex("fef752fd")
 DISPATCH = 0x0807FC2E           # pc_cmd_dispatch
-REPLY = 0x0807CFB2              # FUN_0807CFB2(len): usb_cdc_tx(handle, len) of 0x2000D5A8
+REPLY = 0x0807CFB2              # pc_reply_send(len): usb_cdc_tx(handle, len) of 0x2000D5A8
 BUF, LEN = 0x2000D5A8, 0x20001090
 HOLE = (0x080065C8, 0x0800671C)  # inside TIM_ICInit+TIM_PWMIConfig (unreferenced), between live literal pools at 0x080065C4 and 0x0800671C-0x0800672F
 

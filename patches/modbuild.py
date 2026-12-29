@@ -80,7 +80,7 @@ def baseline_path(model):
 
 
 AREA = 0x080E7800
-AREA_END = 0x080F5800            # firmware's own SPI->flash copy area starts here (FUN_0807CE86)
+AREA_END = 0x080F5800            # firmware's own SPI->flash copy area starts here (bg_picture_to_flash)
 CODE0 = 0x080E7C00
 MAGIC = b"D878MODS"
 FORMAT = 1

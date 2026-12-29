@@ -45,7 +45,7 @@ task_p14_housekeeping_loop 0x08029DAC  (every 2 ticks = 10 ms)
      needs ctl 0x03, pid 0xF0; data-type whitelist ! = @ / ; ) ` ' 0x1C 0x1D : T > _ $ space }
      '}' third-party (aprs_3rdparty_hdr_scan), Mic-E (aprs_parse_mice: lat from dest call),
      compressed (aprs_parse_compressed: base91), PHG/course (aprs_parse_phg_ext),
-     ':' message -> aprs_msg_is_for_me (own call 0x2000A48D, SSID 0x2000A493)
+     ':' message -> aprs_msg_is_for_me (`aprs_own_call`, `aprs_own_ssid`)
      aprs_calc_dist_bearing (uses GPS fix)
      aprs_rx_kind 0: aprs_info_build_record -> aprs_info_store_append
      aprs_rx_kind 2: aprs_sms_build_record  -> aprs_sms_store_append
@@ -67,9 +67,9 @@ the info field truncates the frame, and the FCS check then fails. A software dec
 | Info records 256–511 | 0x2C80000 / 0x2CA0000 | 256 B |
 
 There are 512 records in two halves of 256. When a half fills, the firmware erases the idle bank
-and swaps the bank flags (0x20000FDE–FE1). `aprs_info_store_scan` (boot) binary-searches the index
+and swaps the bank flags (`aprs_info_bank_sel`). `aprs_info_store_scan` (boot) binary-searches the index
 for the fill level. If `aprs_board_present` is 0, it sets the count to 0. The SMS inbox has its own
-counters (0x20000FE4–FEA).
+counters (`aprs_sms_count` 0x20000FE4–FEA).
 
 ## Board detection and UI gating
 
@@ -143,7 +143,7 @@ and every burst it catches becomes a reusable test vector.
 - The volume knob doesn't change PC0 (same bias and level in every capture): PC0 is before the
   volume control, so its clipping is fixed by the hardware.
 - Dual watch with APRS RX: `dualwatch_signal_check` (p14 loop, 10 ms) locks the radio on a side
-  after 2 consecutive hits of RSSI ≥ threshold (0x20009F3A VHF / 0x20009F24 UHF) plus the AT1846S
+  after 2 consecutive hits of RSSI ≥ threshold (`dualwatch_rssi_vhf` / `dualwatch_rssi_uhf`) plus the AT1846S
   reg 0x1C bit 0. The dwell is ~120 ms per side, so up to ~140–160 ms of a packet's preamble can be
   lost. Local stations send ~240–550 ms of flags, so packets survive if the demod restarts on every
   switch to the APRS channel (hook `sigdec_select_for_channel`). A host-armed recorder is too slow

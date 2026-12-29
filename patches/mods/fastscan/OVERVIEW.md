@@ -59,7 +59,7 @@ boot RAM (frequency cache, `struct cache`: zeroed every boot, so entries are cha
 
 ## Priority
 - Stock `scan_advance` → `scan_advance_prio`: with priority on (`scan_prio_mode`), every other step jumps to
-  the priority channel (saved position in 0x20000CA2), the next returns and advances skipping priority
+  the priority channel (saved position in `scan_prio_saved_pos`), the next returns and advances skipping priority
   entries. fastscan hands priority indices back (UNSURE), so stock applies them: priority latency as stock,
   ~half the speedup. Known waste: the skip loop's plain `scan_idx_step` doesn't hop priority entries that
   are list members, so it stops on one and stock then visits it again. Not tested on hardware; neither is

@@ -34,13 +34,13 @@ A plain DMR SMS (data message). Outbound replies/commands are sent with `sct_op_
 | `QX CMD 002` | relay the received message out the PC / USB serial port | responder | only when no PC-programming session is active (`pc_session == 0`) |
 | `QX CMD 003` | GPS position request | both | responder replies `QX CMD 009` + position; requires **Get GPS Positioning** on the responder (`radio_settings[0x3F]`) |
 | `QX CMD 004` | distance / position request (Measure Period, ranging) | both | responder replies `QX CMD 009` + position |
-| `QX CMD 008` | emergency alarm (optional alarm text after a `\n`) | responder | requires the alarm feature enabled (`20002B03`) |
+| `QX CMD 008` | emergency alarm (optional text after a `\n`: the sender's position) | both | sent by digital Emergency Alarm types 2 and 3 (`alarm_sm_start_cycle`); the responder requires **Receive Alarm** (`alarm_cfg[0x15]`) |
 | `QX CMD 009` | position reply (carries the position) | both | sent in answer to `003` / `004`; on the controller it is displayed |
 | `QX CMD 00E/00F/010` | — | — | strings present in flash, unreferenced in V4.00 |
 
-A received `QX CMD` is only acted on when **not** in region / professional-lock mode
-(`region_info[0] == 0`). `003` and `004` are additionally recognised by the parser only while an
-internal link-state byte is set (`20000B86 == 0x0B`).
+A received `QX CMD` is not acted on while the radio is remotely killed
+(`region_info[0] != 0`). `003` and `004` additionally only match when the text is exactly the
+command and nothing else (`dmr_sms_rx_len == 0x0B`: 10 characters + NUL).
 
 **No sender authentication.** The inbound path (`dmr_rx_event_sm` → `dmr_rx_text_dispatch` →
 `qx_cmd_parse`) does not check the source DMR ID: any SMS the radio accepts at the DMR layer
@@ -79,5 +79,5 @@ Events raised by `dmr_rx_text_dispatch` and handled in `task_p11_event_handler`:
 | `0x51` | `009` | display the received position |
 | `0x78` | `002` | copy the message to the PC / USB port |
 
-Relevant globals: `radio_settings[0x3F]` Get GPS Positioning, `20002B03` alarm enable,
-`pc_session 20001096`, `region_info 2000A33C`, `qx_cmd_text 20002B04` (stored alarm text).
+Relevant globals: `radio_settings[0x3F]` Get GPS Positioning, `alarm_cfg[0x15]` Receive Alarm,
+`pc_session`, `region_info`, `qx_cmd_text` (stored alarm text).
