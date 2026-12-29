@@ -27,7 +27,7 @@
 9054 synth_10ms
 9250 tone_id_class
 9274 tone_harmonic_index
-929e tone_event_filter
+929e tone_challenge_reply
 934c tone_to_params
 95dc vec16_max
 9608 vec16_sum

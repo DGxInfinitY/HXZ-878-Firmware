@@ -15,3 +15,4 @@ b366 PRE r5 > 0 shifts left, < 0 right (arithmetic)
 9250 PRE AMBE tone index -> 0 single tone (5-122), 1 DTMF (128-143), 2 Knox (144-159), 3 call progress (160-163), 4 not a tone
 b1c2 PRE Golay 23,12 (poly C75) error trapping: 32-bit codeword on the stack, returned corrected; fixes all patterns of up to 3 errors
 f430 PRE not a function: a shared epilogue
+929e PRE Tone challenge/reply. r4 = tone ID (in/out), r5 = state, r6 = 0 decoder / 1 encoder. When 16 of the last 17 frames match a fixed ID sequence, the next 32 frames with tone ID 19-22 are replaced by the bits of 0294E0E3h, LSB first (1 = ID 20, 0 = ID 21). Returns 1 when it replaced a frame. Confirmed with tools/zsp400emu.py
