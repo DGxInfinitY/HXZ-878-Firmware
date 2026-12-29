@@ -192,6 +192,7 @@
 0800a0fa sigdec_start_tone_sampling
 0800a178 tim6_audio_sample8_a
 0800a1f4 sigdec_tone_sampling_step
+0800a604 sig_own_id_byte
 0800a94c sigdec_match_action
 0800ab24 sigdec_start_period_count
 0800ab78 tim6_audio_zero_cross_period
@@ -211,6 +212,9 @@
 0800de8c sigdec_select_for_channel
 0800dff0 sigdec_poll
 0800e13a sigdec_seq_complete
+0800e6e8 sigenc_action_send
+0800ebcc sigenc_prep_tx
+0800eeb0 sigenc_sm_step
 0800f710 fm_write_regs02_05
 0800f72a fm_chip_init
 0800f762 fm_set_volume
