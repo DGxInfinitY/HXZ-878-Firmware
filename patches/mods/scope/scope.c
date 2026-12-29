@@ -24,7 +24,7 @@
  * reload a channel profile over the scope's setup mid-scan; measure() detects it on the 0x33 AGC
  * sentinel and re-arms. Exit restores through the stock path
  * (sides_reload_freqs + chan_apply + rf_cmd_post(1)), done by the scan task.
- * Integer only. Measurements behind the numbers: OVERVIEW "RF path" (scanning, front ends). */
+ * Integer only. Measurements behind the numbers: docs/rf.md (scanning, front ends). */
 #include "fw.h"
 
 #define SCOPE_ID   0x22          /* ui_render paints nothing for it, and no code tests for it. NOT above

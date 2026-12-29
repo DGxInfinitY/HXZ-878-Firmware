@@ -221,7 +221,7 @@ GUI is fine too: open `work/ghidra/d878.gpr` while the service is stopped.
 
 ```
 annotations/     names.txt, globals.txt  (shared RE knowledge)
-docs/            debug_channel.md, pc_link.md, ui.md, pinout.md, nand.md, factory_test.md, patch.md, stdperiph_order.txt; docs/ref/ = fetched datasheets (ignored)
+docs/            debug_channel.md, pc_link.md, ui.md, rf.md, pinout.md, nand.md, factory_test.md, patch.md, stdperiph_order.txt; docs/ref/ = fetched datasheets (ignored)
 ghidra_scripts/  Java scripts: bootstrap pipeline + utilities
 patches/         patch builders (+ signature/reference-safety helpers)
 scripts/         setup_venv, get_firmware, fetch_refs, bootstrap, ghidractl/ghidra_serve, selftest

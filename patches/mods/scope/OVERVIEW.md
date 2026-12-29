@@ -1,5 +1,5 @@
 # scope mod — agent notes
-On-radio spectrum waterfall. User guide: `docs/mods.md`, `docs/features.md`. General AT1846S facts (fast retune, front ends, tracking filter, bus semaphore, wedge/reset) are in the root `OVERVIEW.md` "RF path"; this file is what's specific to scanning.
+On-radio spectrum waterfall. User guide: `docs/mods.md`, `docs/features.md`. General AT1846S facts (fast retune, front ends, tracking filter, bus semaphore, wedge/reset) are in `docs/rf.md`; this file is what's specific to scanning.
 
 ## Structure
 - Own uC/OS task, prio 15, created on first open (`OSTCBPrioTbl[15]` decides, so reset-safe); scans under `at1846_bus_sem`; p12 draws under `lcd_bus_sem`. screen_id 0x22 (the only one a mod may use).

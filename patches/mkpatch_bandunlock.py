@@ -9,7 +9,7 @@ Patch points are located by signature (patches/bandunlock_sigs.py); the D878UV a
 the reference — the finder must reproduce them exactly, and other models must match their shape
 (same registers/bases/steps in the same order) before anything is written.
 
-What it does (see OVERVIEW.md "RF path, limits, calibration"):
+What it does (see docs/patch.md and docs/rf.md):
  1. Region REGION rows of the six RX and six TX band tables get the WIDE limits below.
  2. All 14 frequency-indexed calibration lookups compute an unsigned (f - BASE)/STEP index with no
     range guard; outside the stock band that index wraps or runs off the table. Each is redirected

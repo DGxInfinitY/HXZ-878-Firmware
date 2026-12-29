@@ -20,7 +20,7 @@
 
 # Third-party reference material (copyrighted datasheets, vendor sources): scripts/fetch_refs.sh
 /docs/ref/*
-# ...except our own write-up of the SCT3258 protocol (committed)
+# ...except the SCT3258 protocol: our write-up, plus vendor examples included on purpose (cleared by the owner)
 !/docs/ref/SCT3258/
 
 # Local environment
