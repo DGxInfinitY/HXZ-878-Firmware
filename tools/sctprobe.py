@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Ask the SCT3258 baseband which modes its firmware accepts (docs/sct3258/INTERFACE.md). Never transmits.
-Reply `xx FID 00` = accepted, `xx 17 06` = rejected. Changes chip state, so it reboots the radio at the
+Reply `xx FID 00` = accepted, `xx 17 nn` = rejected. Changes chip state, so it reboots the radio at the
 end. Radio idle on standby, debug-channel firmware required. Scratch RAM 0x20017C00 must be unused."""
 import struct
 import time

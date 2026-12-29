@@ -8,8 +8,11 @@ SCT3258 itself*.
 This is reverse engineering of a radio we own, to understand how it works and to see what custom
 firmware would take. It is almost all static analysis; the one tool that talks to the live chip
 (`tools/sct_peek.py`) does so over the normal programming cable. Vendor firmware images are
-copyrighted and are never committed — every tool takes the image path as an argument. Our radio
-runs `V2.01.05NJ`.
+copyrighted and are never committed — every tool takes the image path as an argument.
+
+**Version:** names, addresses and mechanisms here and in `annotations/sct3258/` describe `V2.01.07BA`, the
+update BridgeCom ships for the D878UV. Anything tested on hardware says with which version. What changed
+since `V2.01.05NJ`, with the addresses that moved, is in [VERSIONS.md](VERSIONS.md).
 
 ## What runs where
 
@@ -45,8 +48,9 @@ To analyse it with the same workflow as the MCU firmware:
   the chip's own unpack code in emulation.
 - **`tools/zsp400emu.py`** — a small ZSP400 interpreter used to check the unpacker and run short
   routines.
-- **`scripts/sct`** — the front end. `scripts/sct bootstrap` builds the Ghidra project (~25 s);
-  `scripts/sct start|stop|status`; then `scripts/sct PROG TOOL args…` runs any `tools/*.py` against a
+- **`scripts/sct`** — the front end. `scripts/sct bootstrap` builds the Ghidra project
+  (`work/ghidra_sct_07BA`, ~25 s) from the image `scripts/get_firmware.py --download sct` fetches;
+  `scripts/sct start|stop|status` runs its service (:8083); then `scripts/sct PROG TOOL args…` runs any `tools/*.py` against a
   baseband program, e.g. `scripts/sct main trace 0834`. Code addresses are bare hex words; data
   memory is `d2192` or `data:2192`.
 
@@ -59,7 +63,7 @@ single memory image — the project keeps one Ghidra program per state:
 
 | program | what it is |
 |---|---|
-| `main` | the DMR application (normally booted) |
+| `main` | the DMR application (normally booted), with the block-coder overlay it loads once |
 | `voc`  | `main` plus the full AMBE+2 overlay resident |
 | `fac`  | `main` plus the partial AMBE+2 overlay |
 | `alt`  | the dPMR application |
@@ -76,22 +80,43 @@ forever:
 while (1) { sched_run_one_task(); poll_host_events(); }
 ```
 
-- **`sched_run_one_task` (1e2a)** — a simple cooperative scheduler over a 32-entry task table
-  (`d3022`); pending bits pick the next task, lowest first.
-- **`poll_host_events` (1390)** — handles packets arriving from the MCU over the host port.
-- **`isr_audio_sample` (02de)** — the one time-critical interrupt, once per codec sample (24 kHz;
+- **`sched_run_one_task` (1ef2)** — a simple cooperative scheduler over a 32-entry task table
+  (`d2f3b`); pending bits pick the next task, lowest first.
+- **`poll_host_events` (140a)** — handles packets arriving from the MCU over the host port.
+- **`isr_audio_sample` (02fc)** — the one time-critical interrupt, once per codec sample (24 kHz;
   480 samples make one 20 ms frame). It queues the modem/vocoder tasks each frame.
 
 ## Reading and writing the chip's data memory (FID 3F)
 
 Host-packet field `0x3F` lets the MCU read and write the chip's **data** memory while the normal app
 is running. `tools/sct_peek.py` uses it — peek / poke / call, the same vocabulary `tools/radio.py`
-uses for the MCU — and it is confirmed on hardware. Because it reaches data memory, it can read and
+uses for the MCU — and it is confirmed on D878UV hardware with 05NJ. It asks the chip for its
+version first, because most addresses differ between versions. Because it reaches data memory, it can read and
 adjust filter coefficients, sync tables, and the code-pointer tables (the task table and
 field-handler tables), which is enough to retune the modem or point a task at code already on the
 chip, without reflashing. The field itself cannot write code memory, which is a separate space.
 Addresses are not range-checked, so a bad write can crash the chip; that is a hazard to handle, not
 a security claim. Per-field detail is in [INTERFACE.md](INTERFACE.md).
+
+## Updating the chip's firmware
+
+`tools/sct_flash.py` does what the vendor's Windows tool (SCT_PORT) does, plus a backup and a read-back
+check. `scripts/get_firmware.py --download sct` gets the image. Tested on D878UV hardware.
+
+1. Radio off; hold `#` and the orange key, switch on: "WARNING This is Boot Mode for Sct!!!". Plug in USB
+   after that. If `sct_flash.py probe` gets no reply, repeat this step.
+2. `tools/sct_flash.py flash --yes`, about two minutes. Keep the radio on until it says `done`.
+3. Switch off and on; `tools/sctprobe.py` prints the running version.
+
+How it works: in this mode the MCU only relays USB to the chip's HPI bus (`sct_pc_passthrough`), and the chip
+runs its own updater from flash `3:9000` (it reports `V2.01.06PE`). The updater is in no update image and the
+tool refuses one that would touch it, so a failed update should be repeatable (not tested).
+
+- Hex files use chip addresses: a length-0 type-4 record holds the bank in its *address* field.
+- Fields: `93 (type<<1|1)` opens a session and erases one region (type 0 erases nothing; needed before reads
+  too), `93 00` ends it. `94 [addr24] [n] [data]`, TYPE 03, writes up to 254 bytes; TYPE 23 without data reads.
+  Reads below `0:0100` are refused (`17 06`). Region erase types: `ERASE` in the tool.
+- Writes run with parity on (`16 01`): each packet then ends in `2F` and an XOR over length, TYPE and body.
 
 ## Getting new DSP code onto the chip
 
@@ -99,7 +124,7 @@ a security claim. Per-field detail is in [INTERFACE.md](INTERFACE.md).
 - **Boot-loader records**: code and data memory, at reset. The MCU supplies the loader's first 1024
   words at every boot, so a modified loader should be able to load the stock app from flash, add our
   code, then start the app. Not tried yet.
-- **From the running app**: `ram_write_words` (2aaa) writes code RAM when its last argument is 0. It
+- **From the running app**: `ram_write_words` (2a4e) writes code RAM when its last argument is 0. It
   sets `%c15` bit 4, which sends the stores to code memory; the vocoder overlay loader uses it every
   time it runs. Nothing exposes it to the MCU, so it needs a small routine of ours on the chip first.
 
@@ -110,26 +135,28 @@ class.
 ### Memory budget
 
 - **Code RAM** is full once the vocoder is loaded. A receive-only P25 mode can reuse the encoder half,
-  `cd50`–`f7db` (10,892 words): only encoder code calls into it. The analog overlay uses the same
+  `cd50`–`f7db` (10,892 words): only encoder code calls into it. `fb10`–`fb87` holds no code in the image, but
+  whether it stays unused after boot is not known. The analog overlay uses the same
   space. An app without DMR would free roughly 12,800 words more.
-- **Data RAM** appears to be 32K words (sampled addresses from `d8000` up all read `ffff`).
-  `d6aa2`–`d7383` (2274 words) is free: on a running radio it still held power-up noise, unchanged
-  between two reads. The stack grows down from `d7b7e` and had reached about `d7384`, so stay well
-  clear of the top of that range. `d5cb0`–`d6aa1` belongs to analog mode and is probably reusable in a
-  digital-only mode.
+- **Data RAM** appears to be 32K words (sampled addresses from `d8000` up all read `ffff`; 05NJ hardware).
+  In 07BA nothing in the image refers to data between `d6ae2`, the end of the analog mode's variables, and the
+  stack, which grows down from `d7b7e`. How deep the stack gets has only been measured with 05NJ: about
+  `d7384`, with `d6aa2`–`d7383` still holding power-up noise. So `d6ae2` up to somewhat below `d7384` should
+  be free in 07BA; check it on hardware first. `d5cb0`–`d6ae1` belongs to analog mode and is probably reusable
+  in a digital-only mode.
 - **Chip flash**: the dPMR app at `6:8000` is about 88 KB and the radio never starts it, so its slot
   could store a P25 app, started with loader variant 3. It is storage, not extra RAM, and switching to
-  it restarts the chip. Writing the chip's flash is untested.
-- **Time**: the receive task's latest finish since boot (`d3538`) was 107 of the frame's 200 ticks
-  (10.7 ms of 20). Whether that included DMR voice decoding is not known.
+  it restarts the chip. The updater can write that slot (see above).
+- **Time**: the receive task's latest finish since boot (`d32ac`) was 107 of the frame's 200 ticks
+  (10.7 ms of 20) with 05NJ. Whether that included DMR voice decoding is not known.
 
 ## Modem and vocoder (for the IMBE / P25 question)
 
-**Modem (`main`).** RX is `modem_rx_demod_20ms` (18be): prefilter + RRC, timing recovery, a slicer
+**Modem (`main`).** RX is `modem_rx_demod_20ms` (18e8): prefilter + RRC, timing recovery, a slicer
 into a dibit ring; sync correlates against RAM pattern tables that decode to the ETSI words. TX maps
 dibits to symbols through the same RRC. The FEC blocks are identified by structure — BPTC(196,96),
 RS(12,9), Golay, QR, rate-¾ trellis, embedded-LC. Simulated P25 C4FM passes the stock RX
-filters with reduced margin; replacing the 51 taps at `d2f83` (prefilter kept) gave no symbol errors
+filters with reduced margin; replacing the 51 taps at `d2e9b` (prefilter kept) gave no symbol errors
 at 14 dB SNR. TX uses the same taps, so they would have to be swapped for transmit. NID, deinterleave
 and P25 FEC would be new code.
 
@@ -144,7 +171,7 @@ current hand-off, at `data:0009`, is 72 bits). A table search found no IMBE tabl
 
 - Not yet tried: changing a table the modem is actively using mid-run; running custom code; whether custom boot-loaded code can coexist with the stock app.
 - Stack depth with P25 code added, and the cycle cost of DMR voice decoding.
-- The `alt` (dPMR) field payloads, and the type-17 overlay in later images.
+- The `alt` (dPMR) field payloads.
 
 ## Tools (committed)
 

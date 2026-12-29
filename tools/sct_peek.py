@@ -15,19 +15,23 @@ the reply out of sct_rxbuf exactly as sctprobe.py does.
 Default: read the chip's field-descriptor table at data:0x16D8, whose first three words are the
 ground-truth signature 0x0000 0x0003 0x0002 (entry 0 = FID 00, write-len 3, read-len 2). A match
 proves three things at once: the debug channel reaches the chip, FID 3F really is a general-purpose data
-read (no gate flag, no prior command), and work/sct/img/05NJ matches the chip that is actually fitted.
+read (no gate flag, no prior command), and the field table is where our notes say. The table is the same in
+05NJ and 07BA, so it does not identify the version: every run first asks the chip for that (FID 0x32) and
+prints it. --poke-test and --call-test use addresses from VERSIONS and refuse a version not listed there;
+addresses you type yourself must come from notes for the version printed (annotations/sct3258 = 07BA).
 
   tools/sct_peek.py                 # signature self-test at 0x16D8 (pass/fail)
   tools/sct_peek.py 16d8 16d9 16da  # peek: read specific data-memory words (hex)
-  tools/sct_peek.py 3022 +32        # peek a run: 32 consecutive words from 0x3022 (task_table)
+  tools/sct_peek.py 2f3b +32        # peek a run: 32 consecutive words from 0x2f3b (task_table in 07BA)
   tools/sct_peek.py --poke-test     # poke: write patterns to a word the firmware never reads, restore it
   tools/sct_peek.py --call-test     # call: invoke a resident chip routine via an unused field-handler slot
-  tools/sct_peek.py 4025=00ff       # poke one word, then read it back
+  tools/sct_peek.py 3f80=00ff       # poke one word, then read it back
 
 Requires: radio idle on standby, the debug-channel firmware (patches/mkpatch_debug.py), and the
 scratch window 0x20017C00 unused. One word per request; keep the radio off TX.
 -v prints every packet received.
 """
+import re
 import struct
 import sys
 import time
@@ -48,10 +52,15 @@ SCRATCH      = 0x20017C00        # our packet staging buffer (declared unused by
 PREAMBLE = bytes([0x84, 0xA9, 0x61])   # the MCU's own host-packet framing; chip scans for 0x61
 TYPE_READ = 0x23                       # bit5 (0x20) = read request; low bits are ignored by the chip
 TYPE_WRITE = 0x03                      # same without bit5
-TEST_WORD = 0x4025                     # report_field_mask: stored at init and by FID 1D, never read
 HOOK_FID = 0x74                        # stub field the stock MCU cannot send (length-table entry 0)
 HOOK_PTR = 0x16C4                      # its write handler, d1658[108]; 5 payload bytes
-CODE_STUB, CODE_RET0, CODE_POKE = 0x2B48, 0x26B2, 0x2D9C   # return 1 / return 0 / fid3f_poke_data
+# Addresses that move between firmware versions. word: report_field_mask, stored at init and by FID 1D, never
+# read. Code: stub = return 1, ret0 = return 0, poke = fid3f_poke_data. err: how the chip reports a handler's
+# `return 1` (05NJ turns nearly every error into 6). The tests passed on D878UV hardware with both versions.
+VERSIONS = {
+    'V2.01.05NJ': dict(word=0x4025, stub=0x2B48, ret0=0x26B2, poke=0x2D9C, err=6),
+    'V2.01.07BA': dict(word=0x3F80, stub=0x2AEC, ret0=0x2654, poke=0x2D62, err=1),
+}
 
 
 def build_field(type_, fid, data=b''):
@@ -81,6 +90,12 @@ def parse_reply(rep):
     """-> the 16-bit word the chip returned for a 3F read, or None. Reply field is `3F hi lo`."""
     d = find_reply(rep, TYPE_READ, 0x3F, 2)
     return None if d is None else d[0] << 8 | d[1]
+
+
+def parse_version(rep):
+    """-> the firmware version string in a FID 0x32 reply (`32 <n> <ascii>`), or None."""
+    m = re.search(rb'\x84\xa9\x61\x00.[\x00-\xff]\x32(.)(V[\w.]+)', rep, re.S)
+    return m[2][:m[1][0]].decode() if m else None
 
 
 class Peeker:
@@ -124,9 +139,12 @@ class Peeker:
     def read_word(self, addr, wait=0.5):
         return self._transact(build_packet(addr), parse_reply, wait)
 
+    def version(self, wait=0.5):
+        return self._transact(build_field(TYPE_READ, 0x32), parse_version, wait)
+
     def write_field(self, fid, data, wait=0.5):
         """Send one write field. -> status byte if the chip echoed the field (0 = accepted), or
-        ('err', code) for a 17 xx error reply (a stub FID gives ('err', 6)), or None if silent."""
+        ('err', code) for a 17 xx error reply (a stub FID gives VERSIONS' err), or None if silent."""
         def ack(rep):
             d = find_reply(rep, TYPE_WRITE, fid, 1)
             if d is not None:
@@ -139,8 +157,9 @@ class Peeker:
         return self.write_field(0x3F, struct.pack('>HH', addr, val), wait)
 
 
-def poke_test(p):
-    """Poke patterns to TEST_WORD, reading it and both neighbours back each time; always restore."""
+def poke_test(p, v):
+    """Poke patterns to the version's test word, reading it and both neighbours back each time; always restore."""
+    TEST_WORD = v['word']
     around = [TEST_WORD - 1, TEST_WORD, TEST_WORD + 1]
     before = [p.read_word(a) for a in around]
     print('before   ', ' '.join('----' if g is None else '%04x' % g for g in before))
@@ -148,12 +167,12 @@ def poke_test(p):
         raise SystemExit('no baseline, nothing written')
     ok = True
     try:
-        for v in (0xA55A, 0x5AA5, 0x1234):
-            st = p.write_word(TEST_WORD, v)
+        for pat in (0xA55A, 0x5AA5, 0x1234):
+            st = p.write_word(TEST_WORD, pat)
             got = [p.read_word(a) for a in around]
-            good = got == [before[0], v, before[2]]
+            good = got == [before[0], pat, before[2]]
             ok &= good
-            print('wrote %04x' % v, ' '.join('----' if g is None else '%04x' % g for g in got),
+            print('wrote %04x' % pat, ' '.join('----' if g is None else '%04x' % g for g in got),
                   ' status', st, 'ok' if good else 'MISMATCH')
     finally:
         p.write_word(TEST_WORD, before[1])
@@ -164,11 +183,12 @@ def poke_test(p):
     return ok
 
 
-def call_test(p):
+def call_test(p, v):
     """Point HOOK_FID's (unused) field handler at a resident chip routine and send the field, so the
     chip runs that routine — the chip-side equivalent of radio.py's `call`. First a `return 0` routine
-    (its ack must change from 06 to 00), then the poke routine (TEST_WORD must take the value we pass in
+    (its ack must change from an error to 00), then the poke routine (TEST_WORD must take the value we pass in
     the field). Always restores both words."""
+    TEST_WORD, CODE_STUB, CODE_RET0, CODE_POKE = v['word'], v['stub'], v['ret0'], v['poke']
     if [p.read_word(HOOK_PTR), p.read_word(0x181C), p.read_word(0x181D)] != [CODE_STUB, HOOK_FID, 6]:
         raise SystemExit('handler table is not as expected, nothing written')
     old = p.read_word(TEST_WORD)
@@ -191,7 +211,7 @@ def call_test(p):
         print('%-22s ack %-9s data:%04x = %s  %s' % (name, shown, TEST_WORD,
               '----' if w is None else '%04x' % w, 'ok' if good else 'UNEXPECTED'))
     try:
-        step('stock stub', None, ('err', 6), old)
+        step('stock stub', None, ('err', v['err']), old)
         step('-> %04x (return 0)' % CODE_RET0, CODE_RET0, 0, old)
         step('-> %04x (poke)' % CODE_POKE, CODE_POKE, 0, val)
     finally:
@@ -199,7 +219,7 @@ def call_test(p):
         p.write_word(TEST_WORD, old)
         back = p.read_word(HOOK_PTR), p.read_word(TEST_WORD)
         print('restored:', back == (CODE_STUB, old))
-    step('stock stub again', None, ('err', 6), old)
+    step('stock stub again', None, ('err', v['err']), old)
     ok &= back == (CODE_STUB, old)
     print('resident chip call:', 'CONFIRMED' if ok else 'FAILED')
     return ok
@@ -229,6 +249,8 @@ def main():
     if r.peek(TX_FLAG, 1) != b'\0':
         raise SystemExit('radio is transmitting — stop TX and retry')
     p = Peeker(r, verbose)
+    ver = p.version()
+    print('baseband firmware:', ver or 'no answer to the version query')
 
     if not args:                            # default: the d16d8 signature self-test
         want = [0x0000, 0x0003, 0x0002]
@@ -236,15 +258,15 @@ def main():
         shown = ' '.join('----' if g is None else '%04x' % g for g in got)
         print('field table @ data:16d8 =', shown, '  expected 0000 0003 0002')
         ok = got == want
-        print('FID 3F read:', 'CONFIRMED — general-purpose data read works, image matches the chip'
+        print('FID 3F read:', 'CONFIRMED — general-purpose data read works'
               if ok else 'no / unexpected — see docs/sct3258/INTERFACE.md §7 before trusting it')
         sys.exit(0 if ok else 1)
 
-    if args == ['--poke-test']:
-        sys.exit(0 if poke_test(p) else 1)
-
-    if args == ['--call-test']:
-        sys.exit(0 if call_test(p) else 1)
+    if args in (['--poke-test'], ['--call-test']):
+        if ver not in VERSIONS:
+            raise SystemExit('no test addresses for this version, nothing written')
+        test = poke_test if args == ['--poke-test'] else call_test
+        sys.exit(0 if test(p, VERSIONS[ver]) else 1)
 
     if len(args) == 1 and '=' in args[0]:
         addr, val = (int(x, 16) for x in args[0].split('='))

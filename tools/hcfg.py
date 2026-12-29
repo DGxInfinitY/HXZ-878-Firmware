@@ -7,7 +7,7 @@ Every tool imports this instead of hard-coding locations. Overrides via environm
   D878_PORT      radio serial port (default: /dev/ttyACM0)
   D878_SCT       RE tools work on this SCT3258 baseband program (main voc fac alt boot) instead of the
                  MCU firmware; normally set by scripts/sct
-  D878_SCT_API   base URL of the baseband project's API (default: http://127.0.0.1:8082/)
+  D878_SCT_API   base URL of the baseband project's API (default: http://127.0.0.1:8083/)
   GHIDRA_INSTALL_DIR  Ghidra install (default: <root>/vendor/ghidra, from scripts/get_ghidra.sh)
 """
 import os
@@ -26,11 +26,16 @@ PORT = os.environ.get("D878_PORT", "/dev/ttyACM0")
 # SCT3258 baseband programs (docs/sct3258/README.md): what the DSP's memory holds in each state. `base` is the
 # program whose resident code and data it shares; `code`/`data` are the word ranges an overlay replaces.
 # An annotation belongs to the program that owns its address and shows up in every program sharing it.
+# Everything (project, annotations, addresses in docs and tools) describes baseband version SCT_VER. The project
+# directory and the port carry the version so a project of another version is never mixed up with it.
+SCT_VER = "07BA"
+SCT_PROJ = WORK / ("ghidra_sct_" + SCT_VER)
 SCT_ALL = [(0, 0xffff)]
 SCT_PROGS = {
-    "main": dict(base=None, code=SCT_ALL, data=SCT_ALL, streams=["main"]),
-    "voc": dict(base="main", code=[(0x8350, 0xf7db)], data=[(0x4348, 0x5457)], streams=["main", "ovl_fb8000"]),
-    "fac": dict(base="main", code=[(0xcd50, 0xf7db)], data=[], streams=["main", "ovl_fac000"]),
+    # ovl_f71000 (code f800-fb0f) is loaded by the first VOCODER_SEL and nothing overwrites it: part of main
+    "main": dict(base=None, code=SCT_ALL, data=SCT_ALL, streams=["main", "ovl_f71000"]),
+    "voc": dict(base="main", code=[(0x8350, 0xf7db)], data=[(0x4348, 0x5457)], streams=["main", "ovl_f71000", "ovl_fb8000"]),
+    "fac": dict(base="main", code=[(0xcd50, 0xf7db)], data=[], streams=["main", "ovl_f71000", "ovl_fac000"]),
     "alt": dict(base=None, code=SCT_ALL, data=SCT_ALL, streams=["alt"]),
     "boot": dict(base=None, code=SCT_ALL, data=SCT_ALL, streams=[]),
 }
@@ -39,7 +44,7 @@ SCT = os.environ.get("D878_SCT", "")
 if SCT:
     if SCT not in SCT_PROGS:
         raise SystemExit("D878_SCT=%s: use one of %s" % (SCT, " ".join(SCT_PROGS)))
-    API = os.environ.get("D878_SCT_API", "http://127.0.0.1:8082/")
+    API = os.environ.get("D878_SCT_API", "http://127.0.0.1:8083/")
 
 
 def sct_owner(prog, space, a):
@@ -97,6 +102,22 @@ MODELS = {
                          "CDI": "1c3656463d24ed165e0617d77c97479f462b443b2ff30e28b41df3a1f4679abe",
                          "spi": "0f815683ad6594f2ebc1b7c655ee9a94cafe1c2ac07c92bf5af5e6687e79aaac"}),
 }
+
+# SCT3258 baseband updates for the D878UV, newest last (tools/sct_flash.py writes only these). BridgeCom's V4.00
+# change log pairs the radio firmware with 07BA. annotations/sct3258 describes 07BA; no download is known for 05NJ.
+SCT_FW = {
+    "05NJ": dict(file="SCT3258TD_UpdateFlash_v2_01_05NJ.hex",
+                 sha256="520610a0b28f170087e26cea5bb78703c73a8b58651d4769cd735b8ae47f7078"),
+    "07BA": dict(file="SCT3258TD_UpdateFlash_V2_01_07BA.hex",
+                 url="https://cdn.shopify.com/s/files/1/0833/9095/files/Base_Band_IC_3258_update.zip",
+                 page=MODELS["uv"]["page"],
+                 sha256="64c540d7771f70d084b099efff687f0edc3ae75efea2a22c5ed9e7b9c8c49e80"),
+}
+SCT_FW_CURRENT = "07BA"
+
+
+def sct_fw_path(ver=SCT_FW_CURRENT):
+    return FW_DIR / SCT_FW[ver]["file"]
 
 
 def fw_path(model="uv", ext="CDD"):

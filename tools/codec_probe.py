@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """codec_probe.py [PAGE..] : read the audio codec's registers through the SCT3258 (I2C_OPERATION, FID 6A).
 
-Default pages 0 1. The only codec write is the page select (reg 0), put back to 0 at the end; the stock
+Works with baseband V2.01.05NJ only: V2.01.07BA refuses these reads. Default pages 0 1. The only codec write is the page select (reg 0), put back to 0 at the end; the stock
 firmware selects its page before every codec write, so a collision can only spoil our read, and the page
 is re-checked after each one. Never transmits. -v prints raw packets.
 """

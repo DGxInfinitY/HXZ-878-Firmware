@@ -56,10 +56,11 @@ work on the DMR baseband chip's firmware: `scripts/sct main trace 0834`.
 | Tool | What it does | |
 |---|---|---|
 | `at1846_survey.py` | RF chip (AT1846S): read all registers and see which change | |
-| `codec_probe.py` | audio codec: read its registers | |
+| `codec_probe.py` | audio codec: read its registers (needs baseband 05NJ; 07BA refuses the reads) | |
 | `nandmap.py` | NAND: block marks and the bad-block table | |
 | `sctprobe.py` | baseband chip (SCT3258): which digital modes its firmware accepts | R |
 | `sct_peek.py` | baseband chip: read, write and call into its memory (RAM only; a bad write can crash the chip) | |
+| `sct_flash.py` | baseband chip: back up its flash, update its firmware, verify (radio in baseband update mode) | |
 | `sct_fwunpack.py` | unpack a baseband firmware update file (offline) | |
 
 ## Signal work: APRS, AIS, DMR

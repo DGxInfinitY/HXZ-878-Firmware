@@ -2,7 +2,7 @@
 """Build the Ghidra project of the SCT3258 baseband firmware (scripts/sct bootstrap [IMG.hex]).
 
 Decrypts the update image (tools/sct_fwunpack.py), compiles the ZSP400 processor module (ghidra_zsp/) and
-makes one program per memory state in tools/hcfg.py SCT_PROGS, in work/ghidra_sct: code in the default space
+makes one program per memory state in tools/hcfg.py SCT_PROGS, in hcfg.SCT_PROJ: code in the default space
 (word addresses, "0834"), data memory as "data:2192", peripherals data:f800-ffff. Then a sweep finds the
 functions (call targets, movl/movh+call pairs, code after a ret), Ghidra analyses, and annotations/sct3258/
 is applied. Refuses to overwrite an existing project."""
@@ -19,7 +19,7 @@ import hcfg  # noqa: E402
 
 GHIDRA = hcfg.GHIDRA
 MODULE = ROOT / "ghidra_zsp"
-PROJ = ROOT / "work/ghidra_sct"
+PROJ = hcfg.SCT_PROJ
 MMIO = 0xF800
 CALL_REG = 0xA700
 # boot: words after a return that are not code (alignment filler, leftovers of the replaced stock loader)
@@ -42,7 +42,7 @@ def images(hexfile):
         if prog == "boot":
             put(0xF800, ldr)
         for s in d["streams"] or ["main"]:
-            for c, a, w in recs[s]:
+            for c, a, w in recs.get(s, []):      # images before 06PN have no ovl_f71000
                 boot = c == 0xA888          # replaces parts of the running loader
                 if c >> 8 == 0xA8 and boot == (prog == "boot"):
                     put(a, w)
@@ -167,9 +167,9 @@ def const_jumps(im, rs):
 
 
 def main():
-    hexfile = sys.argv[1] if len(sys.argv) > 1 else next(iter(sorted((ROOT / "vendor/sct3258").glob("*05NJ.hex"))), None)
-    if not hexfile:
-        sys.exit("give the SCT3258TD_UpdateFlash_v2_01_05NJ.hex path (vendor file, never committed)")
+    hexfile = sys.argv[1] if len(sys.argv) > 1 else hcfg.sct_fw_path()
+    if not Path(hexfile).exists():
+        sys.exit("no %s: run scripts/get_firmware.py --download sct" % hexfile)
     if (PROJ / "sct.gpr").exists():
         sys.exit("%s exists; remove it or keep using it" % (PROJ / "sct.gpr"))
     PROJ.mkdir(parents=True, exist_ok=True)

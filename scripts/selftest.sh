@@ -101,15 +101,15 @@ check "afsk1200 reference decoder selftest" "$PY" -I "$ROOT/tools/afsk1200.py" -
 check "AIS reference codec selftest" "$PY" "$ROOT/tools/ais.py" --selftest
 flush
 
-echo "SCT3258 baseband (optional: vendor update image in vendor/sct3258/)"
-SCT_HEX=${D878_SCT_HEX:-$(ls "$ROOT"/vendor/sct3258/*05NJ.hex 2>/dev/null | head -1)}
+echo "SCT3258 baseband (optional: update image from scripts/get_firmware.py --download sct)"
+SCT_HEX=${D878_SCT_HEX:-$("$PY" -c "import sys; sys.path.insert(0, '$ROOT/tools'); import hcfg; print(hcfg.sct_fw_path())")}
 if [ -f "$SCT_HEX" ]; then
 	check "image decrypts; ciphers match the vendor's own code (emulated)" "$PY" "$ROOT/tools/sct_fwunpack.py" selftest "$SCT_HEX"
 else
 	flush; echo "  skip  (no SCT3258 update image; only needed to reverse engineer the baseband)"
 fi
-if curl -s -m3 "${D878_SCT_API:-http://127.0.0.1:8082/}program_info" >/dev/null 2>&1; then
-	check "sct: scheduler decompiles with named globals" sh -c "'$ROOT/scripts/sct' main decr 1e2a | grep -q tasks_pending_hi"
+if curl -s -m3 "${D878_SCT_API:-http://127.0.0.1:8083/}program_info" >/dev/null 2>&1; then
+	check "sct: scheduler decompiles with named globals" sh -c "'$ROOT/scripts/sct' main decr 1ef2 | grep -q tasks_pending_hi"
 	check "sct: data xrefs by name" sh -c "'$ROOT/scripts/sct' main xrefs -w tasks_pending_hi | grep -q isr_audio_sample"
 else
 	flush; echo "  skip  (scripts/sct service not running)"

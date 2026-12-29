@@ -1,20 +1,22 @@
 #!/bin/sh
 # sct: reverse engineer the SCT3258 baseband firmware (docs/sct3258/README.md) with the normal tools.
-#   sct bootstrap [IMG.hex]       decrypt the vendor image and build work/ghidra_sct (~40 s)
-#   sct start|stop|status|restart the project's API service (:8082; runs beside the MCU one on :8081)
+#   sct bootstrap [IMG.hex]       decrypt the vendor image and build work/ghidra_sct_07BA (~40 s)
+#   sct start|stop|status|restart the project's API service (:8083; runs beside the MCU one on :8081)
 #   sct PROG TOOL args...         run tools/TOOL.py on a program, e.g.
 #     sct main trace 0834         sct main xrefs d2192          sct voc dec 40 8710
 #     echo "1390 name" | sct main ren && sct main names_snapshot
 #     sct main glob 2192 name - what it holds                    sct main note 0834 "text"
 # PROG (tools/hcfg.py SCT_PROGS): main = DMR application, voc = main with the AMBE+2 overlay loaded,
 #   fac = main with overlay fac000, alt = dPMR application, boot = the HPI boot loader / flash programmer.
+# The annotations describe baseband V2.01.07BA. The version is in the project directory name, and the port differs
+# from the one 05NJ projects used (work/ghidra_sct, :8082), so one of those can't be picked up by mistake.
 # Code addresses are bare hex words; data memory is d2192 or data:2192.
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-DIR=$ROOT/work/ghidra_sct
+DIR=$ROOT/work/ghidra_sct_07BA   # = tools/hcfg.py SCT_PROJ
 PID=$DIR/serve.pid
 LOG=$DIR/serve.log
 PY=$ROOT/.venv/bin/python
-PORT=${D878_SCT_PORT:-8082}
+PORT=${D878_SCT_PORT:-8083}
 URL=http://127.0.0.1:$PORT/program_info
 running() { [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; }
 
@@ -49,5 +51,5 @@ main|voc|fac|alt|boot)
 	[ -n "$T" ] && [ -f "$ROOT/tools/$T.py" ] || { echo "usage: $0 $P TOOL args... (a tools/*.py name)"; exit 2; }
 	shift 2
 	D878_SCT=$P D878_SCT_API=${D878_SCT_API:-http://127.0.0.1:$PORT/} exec "$PY" "$ROOT/tools/$T.py" "$@" ;;
-*) sed -n '2,13p' "$0"; exit 2 ;;
+*) sed -n '2,15p' "$0"; exit 2 ;;
 esac
