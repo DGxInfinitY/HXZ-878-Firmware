@@ -159,6 +159,10 @@ void battery_volume_init(void);
 uint32_t vol_knob_level(void);                     /* 0-15; changes vol_knob_avg */
 void vol_level_set(uint32_t level);                /* popup + vol_level_apply */
 
+/* --- battery (patches/mods/volts/OVERVIEW.md) --- */
+extern volatile uint16_t battery_10mv;             /* battery voltage, 10 mV units */
+void battery_icon_level_update(void);
+
 /* --- menus (docs/ui.md) --- */
 extern const char *const *volatile list_items;
 extern volatile uint32_t list_count;

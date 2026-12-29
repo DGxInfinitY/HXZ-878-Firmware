@@ -80,6 +80,14 @@ and they are uneven: 1 dB apart near the top, up to 9 dB apart near the bottom. 
   than it was, because the volume now rises evenly instead of mostly in the first part of the turn.
 - FM broadcast radio and Bluetooth audio keep the stock steps.
 
+## Battery voltage
+
+Build the `volts` mod into your image and flash it. The upper right corner then shows the battery voltage, such as
+`7.92`, instead of the battery icon.
+
+- It turns red at the same point where the stock icon would be empty.
+- It updates while you transmit too, so you can see how far the battery sags under load.
+
 ## APRS receive
 
 Build the `aprs_rx` mod into your image and flash it (`tnc` includes it). Any 878UV then decodes analog APRS

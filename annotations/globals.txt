@@ -385,3 +385,5 @@
 20000F22 bt_factory_test        u8     # BHT factory test mode; volume forced to 15
 080DDBE4 vol_gain_idx           u8[135] # [Max Vol 0-8][level-1] -> vol_gain_code index
 080DDAB6 vol_gain_code          u8[36] # codec headphone gain, 6-bit two's complement: -6..+29 dB in 1 dB steps
+20001060 battery_10mv           u16    # battery voltage in 10 mV, new average every 32 battery_monitor_step polls
+20001064 battery_icon_level     u8     # status row battery icon 0 (red) - 3, with hysteresis, frozen during TX

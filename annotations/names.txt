@@ -440,6 +440,7 @@
 0803ca58 paint_alert
 0803cd72 paint_test_item
 0803f830 paint_standby
+08041530 popup_paint_volts
 0804179a popup_paint
 08041f58 ui_render
 080427c8 task_p12_display
@@ -786,6 +787,7 @@
 0807b9e8 accel_write_reg
 0807bb12 adc_dma_init_pc0_audio_pc1_batt
 0807bc0c battery_volume_avg_reset
+0807bc1c battery_icon_level_update
 0807bcc2 vol_level_apply
 0807bd1e vol_level_set
 0807bd9c vol_knob_level
