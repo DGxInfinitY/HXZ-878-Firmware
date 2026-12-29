@@ -82,7 +82,7 @@ leaves a nonzero argument in r4: rejected too). "W" = write, "R" = read.
 | 15 | CHIP_LOWPWR | 4d62 | `[mode]`: b5 ext-voc pin, b4 codec down, b3:0 1/2 stop work-mode, 3 periph off, 4 idle, 5 sleep (clocks gated, full reinit on wake), 6 halt | undone by a later write with b3:0=0 |
 | 16 | PARITY_ENABLE | 2d36 | **parsed and ignored — no parity code in the parser.** Must be the last field: anything after it → `17 06`. A `2F xx` trailer is taken as SYNC_MISS_COUNT | the spec implies parity works; it does not |
 | 17 | ACK_MESSAGE | stub(W) | write → `06`; read → `17 0F` | report-only in practice |
-| 18 | WORK_MODE | 2c1e | `[mode][loops][debug]`: mode b3:0 (0 idle/1 rx/2 tx/3 duplex), b7 two-point off, **b5 modem-loop-en = skip all re-init if already set**; debug b3:0; f808 b3 set for debug 2 | read `[mode b3:0][modem<<4|audio][debug b3:0]` |
+| 18 | WORK_MODE | 2c1e | `[mode][loops][debug]`: mode b3:0 (0 idle/1 rx/2 tx/3 duplex), b7 two-point off, **b5 modem-loop-en = skip all re-init if already set**; debug b3:0; loops and debug: see "Test modes" below | read `[mode b3:0][modem<<4|audio][debug b3:0]` |
 | 19 | CARRIER_READY | 5016 | `d3ed1`: b1:0 state, b2 mute, **b3 (chip SQ) assume carrier open & hold 7 frames**, **b5 (with CALL_OPTION SQ) 1=chip SQ off** | 0 stops RX, nonzero starts it |
 | 1a | PROCESS_MODE | 4d62 | `<0x80` stored unchecked; `≥0x80` needs analog vocoder (else `0E`). 0x80 analog; 0x81+ = m&0x7F + analog auto-detect, except 0x84 = 4 without auto. So 0x82 = L2+auto, 0x83 = easy+auto | no read |
 | 1c | DEMOD_GAIN | 4e2e | u16 `d2599`, 0 = auto | read (len 1) returns **gain in use** `d259a`, not the setting |
@@ -146,6 +146,46 @@ FIDs with no table entry (07 0B–0F 27 37 7B 7C 7F …) → `17 04`. 7F is repo
   channel embedded in voice burst F and report it** (`d3cd2`); **b5 voice burst relay** (`dmr_relay_en`): received
   voice bursts go into a 10-entry ring at `d1166`, and `dmr_tx_voice_frame` takes its bursts from there instead of
   its own voice. Which call sequence is meant to use it has not been worked out.
+
+### WORK_MODE 0x18 test modes (third byte, `work_debug` d1073)
+
+The vendor's packet interface document lists these (tables 1-21 to 1-23); this is what 07BA's `main` does with them,
+read in code, not tried. The chip only makes the modulation: the MCU still has to key the transmitter.
+
+| debug | vendor document | 07BA code |
+|---|---|---|
+| 1 | 1 kHz sine on MOD | yes: `modem_tone_1k` replaces the modulator output |
+| 2 | 4FSK with the FS1 pattern | yes: repeats the pattern from FID `4C` (`modem_test_pattern`); also sets f808 b3 |
+| 5 | BER test | **nothing compares with 5** |
+| 6 | reserved | with audio loop 1–2 and modem loop 1–3: the 20 ms tasks don't wait for the codec |
+| 9 | 1031 Hz tone instead of the microphone | yes, AMBE+2 only: `voc_enc_frame` returns the fixed frame `CE A8 FE 83 AC C4 58 20 0A` |
+| 10 | silence instead of the microphone | **looks broken:** the frame is there (`B9 E8 81 52 61 73 00 2A 6B`), but `work_mode_set` turns the voice path off, so the encoder is never called |
+| 11 | DMR BER, STD 511 | yes, see below |
+| 12 | – | idle and RX: the MOD output buffer is not filled with the idle level |
+| 14 | 511 with 1 % errors | **nothing compares with 14** |
+| 15 | – | the encoder is replaced by a 9-word copy |
+
+- Only 0, 8, 9 and 15 leave the voice path running; every other value sets `voice_path_off` (d3267), and the frame
+  routes then skip encoder and decoder.
+- Any nonzero debug or loop value keeps the speaker from being muted when `CARRIER_READY` arrives.
+- `23 18` reads the value back.
+
+**BER test (11).** The pattern is PN9 (x^9 + x^5 + 1, 511 bits), in place of the voice bits.
+
+- Transmit: WORK_MODE `02 00 0B`, then the usual call: LC header, `43 11 09` voice LC, terminator. Voice bursts carry
+  the pattern; the terminator (type 2) ends the test.
+- Receive: WORK_MODE `01 00 0B`. The voice decoder is not started; `ber_pn9_count` compares all 216 voice bits of each burst.
+  The generator restarts at FF80 on burst A of every superframe. Bursts are only counted once the slot number
+  is known (`dmr_rx_flags_a/b` b7).
+- Result: read FID `1E` (§2). Changing its duration argument clears the counters.
+
+**Loops (second byte, modem high nibble, audio low).** Audio loops 1 (codec), 2 (decimator), 3 (vocoder) and 6 (4FSK: the
+modulator output buffer goes to the demodulator) and modem loop 1 (codec) have code of their own. Other values only
+show up in range checks.
+
+**What stock uses:** the MCU's transmit code (`080888be`) sends WORK_MODE `02 00 02` and then FID `4C` with one of its patterns
+when `2000FA45` is 4 or more, presumably for the DMR test pattern items in the factory test menu
+([factory_test.md](../factory_test.md)). Record and playback use audio loop 3 (§8). Its BER read functions have no caller.
 
 ## 3. Chip-initiated reports — `host_send_field` (77ec) callers
 

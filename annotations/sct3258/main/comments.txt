@@ -85,3 +85,4 @@ ead2 PRE Voice inversion scrambler: multiplies by a 3000-3400 Hz carrier, then a
 f380 PRE No caller found in main. Returns the next MSK bit as +1 / -1, 0 when idle.
 f800 PRE Overlay at flash 5:1000 (requested as type 11, its trailer says 17). r4 = 1 encodes (dmr_vbptc_encode), 0 decodes (hamming_product_decode). Reached from main through dmr_block_coder_stub, so embedded LC, short LC and reverse channel need this overlay loaded.
 f8d4 PRE (src, dst, kind) kind 1 = embedded LC 8x16 with 5-bit checksum, 2 = RC 2x16, 3 = short LC 4x17.
+2c1e PRE WORK_MODE: mode, loops, debug. Debug 0, 8, 9 and 15 leave the voice path on, all others set voice_path_off, so debug 10 (silence) never reaches the encoder.

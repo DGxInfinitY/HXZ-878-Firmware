@@ -12,7 +12,7 @@
 1070 mic_frame              -      # pointer to the 480-sample transmit audio frame (0170 or 0530)
 1071 rx_frame               -      # pointer to the 480-sample receive audio frame (0350 or 0710)
 1072 work_mode              -      # WORK_MODE(0x18) op mode 0idle/1rx/2tx/3duplex
-1073 work_debug             -      # WORK_MODE debug nibble
+1073 work_debug             -      # WORK_MODE debug nibble: 1 sine, 2 FS1 pattern, 9 1031 Hz frame, 11 BER; docs/sct3258/INTERFACE.md, test modes
 1074 audio_loop             -      # WORK_MODE audio-loop nibble
 1075 modem_loop             -      # WORK_MODE modem-loop nibble
 1077 audio_buffer_phase     -      # one bit per task, flipped every 20 ms: which half of each double buffer to use
@@ -330,3 +330,5 @@
 6AA1 analog_tx_delay_ptr    -
 6ADA tone_phase2            -      # 28-bit phase of tone 2
 6ADC tone_phase             -      # 28-bit phase of tone 1
+3267 voice_path_off         -      # 1 = the voice frame routes skip encoder and decoder; set by WORK_MODE debug values other than 0, 8, 9, 15
+329D codec_wait_off         -      # WORK_MODE debug 6 with loops: the 20 ms tasks don't wait for the codec
