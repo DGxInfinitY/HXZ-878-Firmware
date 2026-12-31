@@ -428,6 +428,103 @@ RAM/ROM — placing that code still needs §6 or `ram_write_words` (§5); only i
   then `00 01 24 <36 B>`; chip requests the next via CHAN_D. `00 3E` per op:
   0→00 1→08 2→40 3→04 4→20 5→10 6→60 7→0C 8→61 9→0E 10→E0.
 
+### How the MCU keeps its settings: `sct_op_dispatch(group, item, sub, ptr, len)`
+
+Settings are stored in MCU RAM first and sent later: groups 1 and 2 only copy the bytes and set a dirty bit
+(`sct_param_dirty`, `sct_keyparam_dirty`). `sct_param_flush` and `sct_keyparam_flush` send the dirty ones when no operation is
+running (`sct_busy` = 0) and the init steps are done. A group 1 change marks the chip for a stop, reconfigure, restart
+(`sct_reconfigure`); group 2 is sent in place.
+
+Group 0 sends a field at once, 5 and 10 are codec writes, 6 loads the data to transmit, 8 sets the CSBK buffer,
+12 sends CHAN_D.
+
+| Group 1 item | Stored at | Meaning | Field |
+|---|---|---|---|
+| 00 | `2000FA0C` | channel kind: 1 analog, 2 digital only, 3 mixed with analog TX, 4 mixed with digital TX (also used for plain digital) | picks 1A |
+| 01 | `2000FA0D` | vocoder selection | 10, then 1A |
+| 02, 03 | `dmr_cc_tx`, `dmr_cc_rx` | color codes (channel +0x43, +0x20) | 77 (TX) |
+| 04, 06 | `dmr_called_id_bcd`, `2000FA1C` | called ID, BCD and binary | in the LC |
+| 05, 07 | `dmr_own_id_bcd`, `dmr_own_id_be24` | own ID, BCD and binary | in the LC |
+| 08 | `2000FA22` | analog subaudio, receive; always 0 | 26 |
+| 09 | `2000FA2A` | analog subaudio, transmit; always 0 | 26, 3D |
+| 0A | `2000FA32` | basic encryption (16-bit) | 2A |
+| 0B | `2000FA34` | DC offsets and gains for the RF modulation | 39 |
+| 0C | `2000FA45` | test mode (4 and up = FS1 test pattern) | 18, 4C |
+| 0D | `2000FA42` | analog flags: bit 1 = 25 kHz | 3C, 6B |
+| 0E, 0F | `2000FA43`, `2000FA44` | transmit permission, digital and analog; stock leaves both at 0 (always) and checks in the MCU | |
+| 10 | `2000FA40` | modulation gain, separate for VHF and UHF | 2C |
+| 11 | `2000FA51` | dual capacity direct mode (channel +0x21 [3:2]) | 6F bit 5 |
+| 12 | `dmr_data_fmt` | data format | data header |
+| 13 | `dmr_called_kind` | FF private, FE group, 0 wildcard, 1–0x41 receive group entry | in the LC |
+| 14 | `dmr_slot` | slot, 1 or 2 | 6F |
+| 15 | `dmr_repeater_mode` | 1 = through a repeater | 6F |
+| 16 | `2000FA52` | Slot Suit: use either slot (channel +0x21 bit 4, or Digi Monitor) | 6F |
+| 1E | `g_sct_active_key_rec` | active key; encryption runs in the MCU | |
+
+| Group 2 item | Meaning | Field |
+|---|---|---|
+| 00 | squelch and carrier thresholds | 6C |
+| 01, 02, 03 | demodulator, speaker, microphone gain | 1C, 69, 68 |
+| 06 | extra voice headers at the start of a call | 79 |
+| 07 | receive group list: 64 entries, entry 0x41 = the selected contact | checked in the MCU |
+| 08 | number of preamble CSBKs (setting +0x1C) | sent as bursts |
+| 09 | confirmed data | data header |
+| 0A–0F | codec registers | 00 |
+| 12 | 4FSK deviation and offset | 7A |
+| 15, 1F | analog audio levels | 3C |
+| 17 | misc gain | 6B |
+| 21 | text message protocol (`dmr_sms_proto`) | data header |
+
+### `sct_command(op, a, b, c)`
+
+Returns −6 while another operation is running.
+
+| Op | Does |
+|---|---|
+| 0 | change the link state: a = 0 standby, 2 transmit (b = call type), 0x45 reset, 0x46 reconfigure (`sct_link_request`) |
+| 1 | sleep, only from standby |
+| 3 | stop everything |
+| 4 | send the dirty group 2 settings |
+| 5 | end a data session |
+| 6 | open or restore the analog subaudio check |
+| 7 | 1 = open the digital carrier detector fully, 0 = restore |
+| 8 | 0 = clear the busy flag, 1 = restart the chip |
+| 0B | vocoder options (field 02): bit 1 tone detection |
+| 0C | tone through the vocoder (field 08) |
+| 0D, 19 | calibrate the carrier detector: reads field 6C 100 times, sorts, raises the threshold until field 1B reports no carrier; returns the threshold |
+| 0E | test mode |
+| 11 | codec path on/off: a = 0 microphone, 1 speaker |
+| 12 | stop, reconfigure, restart |
+| 13 | stop transmitting |
+| 14 | start or stop voice I/O (record, playback, encryption); operations in "What stock actually sends" |
+| 15 | publish the status record |
+| 16 | two-tone generator (field 1F) |
+| 1C, 1D | CTCSS parameters; audio configuration |
+
+### `sct_query(op, a, b, ptr, len)`
+
+| Op | Returns |
+|---|---|
+| 0 | runs the poll state machine once (`sct_poll_sm`) |
+| 1 | next 60-byte status record; also flushes settings and runs deferred work |
+| 2 | reads chip field a |
+| 3, 4 | group 1 / group 2 setting a |
+| 5 | bit error rate |
+| 6 | one item of the live status: 0 link state, 3 call phase, 4 call type, 6 other party's ID |
+| 7 | received data message |
+| 8, 9 | busy timeout; busy flag and which operation |
+| 0A, 0B, 0D | product string, software version, chip serial number |
+| 0C | CSBK buffer, 10 bytes |
+| 0E | carrier detector levels |
+
+### Dual capacity direct mode is done in the MCU
+
+Without a repeater, two calls can share a frequency only if all radios agree on the slot timing. ETSI TS 102 361-2 solves
+this with a channel timing CSBK (opcode 07): sync age (11 bits), generation (5), leader ID (20), leader's dynamic
+identifier (2). `dcdm_ct_rx` and `dcdm_ct_evaluate` elect the leader, `dcdm_ct_build` and `dcdm_ct_send` pass the timing
+on. The age counts in 500 ms steps and expires at 1200 (10 minutes). IDs are random 20-bit numbers. **A channel with this
+option on transmits by itself** (`dcdm_ct_try_send`, after a random wait), so switch it off for bench tests.
+
 ### Received fields (`sct_rx_field_dispatch`, event mask `200011C0`)
 
 Stored + an event bit, but **many events have no consumer**: 15, 1E, 27, 4B, 50/51, 76, 7B, 7C, 7D,

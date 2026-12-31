@@ -57,6 +57,7 @@ work on the DMR baseband chip's firmware: `scripts/sct main trace 0834`.
 | Tool | What it does | |
 |---|---|---|
 | `at1846_survey.py` | RF chip (AT1846S): read all registers and see which change | |
+| `at1846_noise.py` | RF chip: change registers and measure the effect on receiver noise (audio spectrum, RSSI); `--state` prints all registers. Receive only | |
 | `codec_probe.py` | audio codec: read its registers (needs baseband 05NJ; 07BA refuses the reads) | |
 | `nandmap.py` | NAND: block marks and the bad-block table | |
 | `sctprobe.py` | baseband chip (SCT3258): which digital modes its firmware accepts | R |
