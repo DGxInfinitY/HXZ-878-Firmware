@@ -4,6 +4,7 @@
 2000130A OSRunning              u8
 20013930 OSTCBPrioTbl           ptr[64] # uC/OS-II: TCB per priority (OSTaskCreate reserves with 1); 0 = priority free
 200012FD OSIntNesting           u8
+200012FF OSPrioCur              u8     # priority of the running task
 20000DE8 os_flags_usb_dmr       ptr    # OS_FLAG_GRP*: 0x10 wakes p3, 0x08 wakes p8 (posted 0x18 every 10 ms)
 20000944 key_mbox               ptr    # OS_EVENT* p10 mailbox
 2000093C key_done_sem           ptr    # posted by p10 after each key

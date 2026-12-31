@@ -219,6 +219,7 @@ void evt_enqueue(uint32_t ev);                     /* -> p11 */
 
 /* --- uC/OS-II --- */
 extern void *volatile OSTCBPrioTbl[64];
+extern volatile uint8_t OSPrioCur;                /* priority of the running task (10 UI, 14 housekeeping) */
 extern volatile uint32_t OSTime;                   /* 5 ms ticks since boot (also after a warm reset) */
 void OSSemPend(void *ev, uint32_t timeout, uint8_t *err);
 uint32_t OSSemPost(void *ev);
