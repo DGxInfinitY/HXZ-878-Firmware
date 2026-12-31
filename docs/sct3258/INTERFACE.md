@@ -300,7 +300,8 @@ loads the overlay and clears it. Nothing overwrites F800–FB0F afterwards. `mai
   address `000100`, command 3, words little-endian) or, if the first flash word is not `4353`,
   `hpi_src_*` (polls `fb02` b10, reads `fb01`; announces itself with `a984 0061 0002 0017`, i.e. `17 00`).
 - **Debug monitor `dbg_monitor` (f81c):** register dump and data block read/write over the DSP's debug
-  port (`%ded`), not HPI. Nothing in the loader calls it; how it is entered is unknown.
+  port (`%ded`), not HPI. Nothing in the loader calls it. The app has its own copy at `0088`, entered from the
+  debug vector at `0010`.
 - **Record pump `boot_record_pump` (fa00):** reads a header word; accepts lead `a88x` (code) /
   `a78x` (data); reads count + addr; pumps the record in 0x80-word chunks via `rec_store_chunk`
   (fb1c), then decrypts **in place by class** (`class = header & 0xfe`):
@@ -315,6 +316,13 @@ loads the overlay and clears it. Nothing overwrites F800–FB0F afterwards. `mai
   push plaintext class-`0x80` code / `0x81` data records. This happens at reset, but need not
   replace the app: the MCU supplies the stub, so it could pump the flash records, then ours over HPI, before
   the `a382` start record's jump (`fa92`–`fa98`) *(inf, not tried)*.
+- **Our code in the stub (confirmed on hardware, `tools/sct_run.py`):** the stub's debug monitor (`f81c`–`f923`)
+  is replaced by our code, and the `call r7` at `fa98` that starts the app by a branch to it. It copies the
+  resident part to `0088` and then starts the app. Afterwards the MCU points field 74's handler
+  (data `16c4`, stock `2aec`) at the resident `run` routine, which calls the function named in a mailbox at
+  data `6b00`. The first overlay the app loads overwrites `f800`–`fb0f`, so nothing may stay there.
+- **After writing code memory our code does `biti %smode,9`**, as the monitor does, apparently to drop stale
+  prefetched instructions *(inf; not tried without)*. The app's `ram_write_words` doesn't.
 
 ## 7. The FID 3F access path (live-confirmed)
 
@@ -323,7 +331,7 @@ time (W `2d62`, R `2d74`; its gate flag `d1858[0x3f]` is 0, and like the rest of
 no prior command). It reaches filter taps, sync tables, the dibit rings, and the code-pointer
 tables in data memory (`task_table d2f3b`, field handler tables `d1658/d15d8`), so you can retune the
 modem, or point a task/handler table entry at code already resident on the chip, live. It **cannot** write code memory (separate
-space). New code goes through §6, or `ram_write_words` (§5) once a routine of ours can call it. The stock MCU API refuses 3F (its length-table entry is 0); a
+space). New code goes through §6. The stock MCU API refuses 3F (its length-table entry is 0); a
 hand-built packet via `sct_boot_write_buf` bypasses that.
 
 **Confirmed on D878UV hardware with 05NJ.** `tools/sct_peek.py` issues exactly this hand-built 3F read over the debug
@@ -361,8 +369,13 @@ RAM/ROM — placing that code still needs §6 or `ram_write_words` (§5); only i
 | 2 | never boot flash, listen on HPI for records (branch at `fa2e` patched to `nop`) | no caller |
 | 3 | boot flash `6:8000` = `alt` (dPMR) | no caller |
 
-- `sct_hw_reset` only idles the bus; the real reset is `sct_init_step(2)`. `sct_boot_load` streams
-  2048 bytes with no per-word handshake, then waits for `17 01` (or `17 00` in var 2).
+- **Hardware reset:** `sct_link_gpio_init`, `sct_hw_reset_begin`, `sct_hw_reset_release`, then the 2048
+  bytes of `sct_boot_load` with no per-word handshake, then the reply `17 01` (or `17 00` in var 2) about 2.2 s later.
+  `sct_link_gpio_init` is needed every time: the release turns the strap PC12 into an input, and without
+  it low while RSTN rises the chip starts in the wrong bus mode. `sct_hw_reset` only idles the bus;
+  `sct_init_step(2)` is the soft restart (PD7), which needs no new stub.
+- **HOBIB is low from reset until the loader runs**, without meaning data. It goes high after the load, then low
+  with the reply. A stock boot that never gets there hangs the MCU in `sct_boot_wait_ack`.
 - **`sct_pc_passthrough` (20001177):** set at power-on by a key combo (code 0xC + PB4 low). Boots
   var 1 and bridges USB↔HPI raw, copying every SCT packet both ways to USB — a stock chip
   tuning/update bridge.

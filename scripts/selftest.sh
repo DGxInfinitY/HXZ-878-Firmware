@@ -108,6 +108,7 @@ if [ -f "$SCT_HEX" ]; then
 	check "image decrypts; ciphers match the vendor's own code (emulated)" "$PY" "$ROOT/tools/sct_fwunpack.py" selftest "$SCT_HEX"
 	check "zsp400asm.py: known words, CRC-16 in the emulator, firmware reassembled" "$PY" "$ROOT/tools/zsp400asm.py" selftest
 	check "zsp400emu.py: firmware routines with known answers, the manual's examples" "$PY" "$ROOT/tools/zsp400_test.py" "$SCT_HEX"
+	check "sct_run.py: boot the baseband with our code, in the emulator" "$PY" "$ROOT/tools/sct_run.py" rehearse
 else
 	flush; echo "  skip  (no SCT3258 update image; only needed to reverse engineer the baseband)"
 fi

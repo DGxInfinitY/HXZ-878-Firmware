@@ -2,11 +2,11 @@
 "ZSP400 Digital Signal Processor Architecture" manual (docs/ref/zsp400_manual.txt, scripts/fetch_refs.sh).
 No interrupts (reti works), timers, peripherals, caches or cycle counts. Reserved opcodes raise.
 
-Tests: tools/zsp400_test.py.
+Tests: tools/zsp400_test.py; tools/sct_compare.py runs every instruction here and on the chip.
 
 Easy to get wrong (the Ghidra listing and older notes name some control registers differently):
 - %c0 fmode: bit 0 mre rounds MAC/mul results, 1 sre rounds shra (index arithmetic must clear it), 2 q15 doubles
-  products, 4 sat, 5 rez clears the low half of a rounded result. %c7 guard: low byte = bits 39:32 of r1r0, high = r3r2.
+  products, 4 sat, 5 rez clears the low half of a rounded result (round.e: with mre off too). %c7 guard: low byte = bits 39:32 of r1r0, high = r3r2.
 - %c1 tc, %c2 imask (bit 15 = global enable). %c3 %c4 priorities, %c8 hwflag, %c9 ireq,
   %c12 vitr, %c14 amode (reverse-carry addressing), %c30 tpc.
 - %c25 %c26 are loop2 loop3 (agn2 agn3). The register field of movl/movh reaches them as 1 and 2, but in mov and the bit
@@ -15,9 +15,10 @@ Easy to get wrong (the Ghidra listing and older notes name some control register
   r2-r9 with the shadow set, 15:13 power level.
 - Circular buffers: r14 in [%c19, %c21) while %c15 bit 3 is set, r15 in [%c20, %c22) with bit 2. Only +1 and +2
   updates wrap, and only from inside the ring; a pair at the last word takes its second word from the start.
-- MAC and mul set ge (bit 31), v and gv but leave z and gt alone, so bz/bgt/ble after one test an older result.
+- MAC and mul set ge (bit 31), v, gv and c but leave z and gt alone, so bz/bgt/ble after one test an older result.
+- MAC overflow (v, and saturation with it) is that of the 32-bit sum; the guard bits don't count.
 - bits/bitc/biti and revb set z. Register shift counts use only the low 4 (.e: 5) bits. norm of 0 is 0; neg and abs of 8000 are 7fff.
-- min/max: c = the first operand was kept. The manual says the other flags come from the difference; here they
+- min/max: c = the first operand was kept (min of equals: c = 0). The manual says the other flags come from the difference; here they
   come from the result, as max; ble in synth_unvoiced_fft needs.
 - call displacement counts double; br and conditional branches count single. stu-1 / stddu-2 post-decrement; a pair
   with -2 is [p-1],[p]. ldx/stx index with the register after the base (r12: r13)."""
@@ -73,7 +74,7 @@ class Zsp:
         ov = lambda v: not -1 << n - 1 <= v < 1 << n - 1
         if o == 1: self.compare(a, b, n); return a
         if o in (13, 14):                      # min max
-            t = x <= y if o == 13 else x >= y
+            t = x < y if o == 13 else x >= y
             v = x if t else y
             self.flags(v, n); self.cy, self.v = t, False
             return v & m
@@ -82,7 +83,7 @@ class Zsp:
         elif o in (6, 15):
             if o == 15: x, a = 0, 0
             v = x - y; cy = a >= b; vf = ov(v)
-            if o == 15: v = clamp(v, n)
+            if o == 15: v, cy = clamp(v, n), False
         elif o in (2, 3, 4, 5):
             s = b & n - 1
             if o == 3: v = a >> s
@@ -111,31 +112,32 @@ class Zsp:
         """MAC unit. o = the low 3 opcode bits of 5xxx (accumulate or mul), a, b register numbers -> the product, and
         its fraction bits below bit 0 for the 32 x 32 forms."""
         r, q = self.r, self.c[FMODE] & Q15
-        def p(i, j, n=16, get=lambda k: r[k]):
+        def p(i, j, n=16, get=lambda k: r[k], neg=False):       # q15 8000 * 8000: saturated, but not if subtracted
             v = sx(get(i), n) * sx(get(j), n) << (1 if q else 0)
+            if neg: return -v
             return min(v, (1 << 31) - 1) if n == 16 else min(v, (1 << 63) - (1 << 32) + 0xffffffff) if q else v
-        if o in (0, 1, 2, 3): return p(a, b)
+        if o in (0, 1, 2, 3): return p(a, b, neg=o in (1, 3))
         a0, a1, b0, b1 = a & 14, a | 1, b & 14, b | 1
         if o == 4: return p(a0, b0) + p(a1, b1)
-        if o == 5: return p(a1, b1) - p(a0, b0)
+        if o == 5: return p(a1, b1) + p(a0, b0, neg=True)
         if o == 7: return p(a0, b1) + p(a1, b0)
         return p(a, b, 32, self.g32)
 
-    def mac(self, o, a, b, accumulate, neg, d):
-        """d = accumulator (0 a, 2 b). Order: multiply, add, round, overflow check. Only ge, v and gv change."""
+    def mac(self, o, a, b, accumulate, d):
+        """d = accumulator (0 a, 2 b). Changes ge, v, gv, c. The chip looks for overflow in the 32-bit sum, whatever the
+        guard bits hold, and saturates by that sum's sign; the 32 x 32 forms are never cleared by rez."""
         fm, sh = self.c[FMODE], 32 if o == 6 else 0
-        v = self.mult(o, a, b)
-        if neg: v = -v
-        g = 8 if d else 0
-        if accumulate: v += sx((self.c[GUARD] >> g & 255) << 32 | self.g32(d), 40) << sh
-        if fm & MRE: v += 0x8000 << (16 if sh else 0)
-        v >>= sh
-        if fm & MRE and fm & REZ: v &= ~0xffff
-        self.v = not -1 << 31 <= v < 1 << 31
-        if accumulate:
-            self.gv = not -1 << 39 <= v < 1 << 39
-        else: self.cy = False
-        if self.v and fm & SAT: v = clamp(v, 32)
+        p = self.mult(o, a, b)
+        g, acc, gu = 8 if d else 0, 0, 0
+        if accumulate: acc, gu = self.g32(d), sx(self.c[GUARD] >> g & 255, 8)
+        r = p + ((0x8000 << (16 if sh else 0)) if fm & MRE else 0) >> sh
+        s = sx(acc, 32) + r
+        v = (gu << 32) + acc + r if accumulate else s
+        self.cy = accumulate and o in (0, 1, 6) and acc + (p >> sh & 0xffffffff) + r - (p >> sh) > 0xffffffff
+        self.v = not -1 << 31 <= s < 1 << 31
+        if accumulate: self.gv = not -1 << 39 <= v < 1 << 39
+        if self.v and fm & SAT: v = clamp(s, 32)
+        if fm & MRE and fm & REZ and not sh: v &= ~0xffff
         self.p32(d, v)
         if accumulate: self.c[GUARD] = self.c[GUARD] & 0xff00 >> g | (v >> 32 & 255) << g
         self.n = bool(v >> 31 & 1)
@@ -196,7 +198,7 @@ class Zsp:
             if o in LOOP: k = LOOP[o]; t = c[k] != 0; c[k] = c[k] - 1 & 0xffff
             else: t = (self.z, not self.n, self.gt, self.v, self.cy)[o >> 1] ^ (o & 1)
             if t: return pc + sx(lo, 8) & 0xffff
-        elif h == 5: self.mac(o & 7, a, b, o & 7 not in (2, 3), o & 7 in (1, 3), o >> 2 & 2)
+        elif h == 5: self.mac(o & 7, a, b, o & 7 not in (2, 3), o >> 2 & 2)
         elif h in (6, 7): self.memory(w)
         elif h == 8: r[a] = self.alu(o, r[a], r[b], 16)
         elif h == 9:
@@ -220,9 +222,9 @@ class Zsp:
             x = self.g32(a)
             if o == 0:
                 v = sx(self.g32(b), 32) + 0x8000
-                self.v = v >> 31 > 0; self.cy = False
+                self.v = v >> 31 > 0; self.cy = self.g32(b) + 0x8000 > 0xffffffff
                 if self.v and c[FMODE] & SAT: v = 0x7fffffff
-                if c[FMODE] & MRE and c[FMODE] & REZ: v &= ~0xffff
+                if c[FMODE] & REZ: v &= ~0xffff
                 self.flags(v, 32); self.p32(a, v)
             elif o < 6:
                 v = self.alu(o, x, sx(b, 4) & 0xffffffff if o == 1 else b, 32)
@@ -252,12 +254,14 @@ class Zsp:
                 s, t = sx(r[a & 14], 16) + sx(v if k else u, 16), sx(r[a | 1], 16) + sx(u if k else v, 16)
                 r[k] = min(s, t) & 0xffff
                 c[12] = (c[12] << 1 | (s < t)) & 0xffff
+                w = min(s, t)
+                self.n, self.cy, self.v = bool(w >> 15 & 1), s < t, not -0x8000 <= w < 0x8000
             elif k < 4:                                     # padd psub
                 s = -1 if k == 3 else 1
                 r[d], r[d + 1] = r[a & 14] + s * r[b & 14] & 0xffff, r[a | 1] + s * r[b | 1] & 0xffff
             elif k == 4:                                    # imul: ignores fmode
                 v = sx(r[a], 16) * sx(r[b], 16)
                 self.p32(d, v); self.n, self.v, self.cy = v < 0, False, False
-            else: self.mac(k, a, b, False, False, d)
+            else: self.mac(k, a, b, False, d)
         else: raise NotImplementedError('%04x at %04x' % (w, pc))
         return nx

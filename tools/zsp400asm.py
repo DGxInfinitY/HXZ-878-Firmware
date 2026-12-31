@@ -7,11 +7,12 @@ Syntax = the Ghidra listing (scripts/sct ... ), one instruction per line, plus
   label:              ; or # start a comment
   .org X   .word X,Y   .equ NAME,X
   li rX,X             movl + movh (2 words)
+  callp X             call with a nop before or after it, so that the distance is even (2 words)
 Numbers may be expressions of numbers, labels, + - * << >> & | and lo(x) hi(x). A 32-bit operand is r5r4 or r4.
 Names from annotations/sct3258/main (functions, globals) are known, in lower priority than the file's own.
 
 Limits that bite: br +-2047 words, conditional branches and agn -128..127, call +-4094 and only an even distance
-(else: li r13,target / call r13). add, cmp and mov immediates are -8..7, ld/st offsets -4..3. The index of ldx/stx is
+(else: callp, or li r13,target / call r13). add, cmp and mov immediates are -8..7, ld/st offsets -4..3. The index of ldx/stx is
 always the register after the base (r12: r13). agn runs the loop body count + 1 times. `shra` rounds if %fmode bit 1
 is set, and stores and loads follow %smode, so code called from the firmware must not assume either."""
 import ast
@@ -83,7 +84,7 @@ def encode(line, pc=0, sym={}):
         if m == 'call' and isreg(f[0]): return 0xa700 | reg(f[0]) << 4
         d = value(f[0], sym) - pc
         if m == 'call':
-            if d & 1: raise ValueError('call distance is odd: use li r13,%s and call r13' % f[0])
+            if d & 1: raise ValueError('call distance is odd: use callp')
             d >>= 1
         if not -2048 <= d <= 2047: raise ValueError('%s is out of range' % f[0])
         return (0x1000 if m == 'call' else 0) | d & 0xfff
@@ -178,7 +179,7 @@ def assemble(source, org=0, names=None):
                 n, v = rest.split(',', 1); define(n.strip(), value(v, {**ext, **own}), no); continue
         except ValueError as e: raise ValueError('line %d: %s' % (no, e)) from None
         items.append((pc, no, l, op, rest))
-        pc += len(rest.split(',')) if op == '.word' else 2 if op == 'li' else 1
+        pc += len(rest.split(',')) if op == '.word' else 2 if op in ('li', 'callp') else 1
     out, used, sym = [], {}, {**ext, **own}
     for pc, no, l, op, rest in items:
         try:
@@ -190,6 +191,9 @@ def assemble(source, org=0, names=None):
                 v = value(v, sym)
                 if not -0x8000 <= v <= 0xffff: raise ValueError('%d does not fit 16 bits' % v)
                 ws = [encode('movl %s,%d' % (r, v & 255)), encode('movh %s,%d' % (r, v >> 8 & 255))]
+            elif op == 'callp':
+                odd = value(rest, sym) - pc & 1
+                ws = [encode('nop')] * odd + [encode('call ' + rest, pc + odd, sym)] + [encode('nop')] * (1 - odd)
             else: ws = [encode(l, pc, sym)]
             for i, w in enumerate(ws):
                 if not 0 <= pc + i <= 0xffff or pc + i in used: raise ValueError('address %x used twice or too big' % (pc + i))
@@ -215,6 +219,8 @@ def selftest():
         try: encode(t, pc)
         except ValueError: continue
         raise AssertionError('accepted: ' + t)
+    for src, want in (('callp f\nnop\nf: ret', [0xcf00, 0x1001, 0xcf00, 0xbf01]), ('callp f\nf: ret', [0x1001, 0xcf00, 0xbf01])):
+        assert [w for _, w, _ in assemble(src, 100)[0]] == want
     print('ok: known words; bad operands rejected')
 
     code, sym = assemble((hcfg.ROOT / 'tools/zsp_crc16.s').read_text(), 0x9001)
