@@ -184,6 +184,9 @@ current hand-off, at `data:0009`, is 72 bits). A table search found no IMBE tabl
   `selftest`.
 - `tools/zsp400emu.py` — ZSP400 interpreter: every instruction of the ZSP400 manual, no interrupts, peripherals or
   timing. Its docstring lists what is easy to get wrong when reading the firmware.
+- `tools/zsp400asm.py FILE.s [ORG]` — assembler: the syntax of the Ghidra listing plus labels, `li`, `.org`, `.word`,
+  `.equ`; firmware names are known. `tools/zsp_crc16.s` is an example, tested in the emulator. Being right there says
+  nothing about cycles or interrupts, and no code of ours has run on the chip yet.
 - `tools/zsp400_test.py` — its tests: firmware routines with known answers and the manual's worked examples.
 - `docs/ref/zsp400_manual.pdf` / `.txt` — the ZSP400 architecture manual (`scripts/fetch_refs.sh`, not committed).
 - `tools/sctprobe.py` — live query of the chip's firmware version and mode acceptance (reboots the

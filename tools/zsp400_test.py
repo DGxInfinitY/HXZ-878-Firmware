@@ -12,6 +12,7 @@ import sys
 
 import hcfg
 from sct_fwunpack import load, streams
+from zsp400asm import encode
 from zsp400emu import GUARD, Zsp, sx
 
 
@@ -129,34 +130,6 @@ def test_voc(path):
     print('ok: vocoder inverse DCT = floating point sum (worst %.2f of 32768)' % worst)
 
 
-OP5 = 'mac macn mul muln mac2 cmacr dmac cmaci'.split()
-OPE = 'vit_a vit_b padd psub imul cmulr dmul cmuli'.split()
-ALU = 'add cmp shll shrl shla shra sub norm and or xor not abs min max neg'.split()
-BIT = 'bitc bits biti bitt'.split()
-
-
-def asm(text):
-    """Encode one register or immediate instruction as written in the manual."""
-    m, *f = re.split(r'[ ,]+', text.replace('\u2212', '-'))
-    reg = lambda s: int(re.fullmatch(r'r(\d+)', s)[1])
-    if m[:4] == 'vit_': return 0xe000 | OPE.index(m) << 8 | reg(f[0]) << 4 | reg(f[1])
-    m, _, form = m.partition('.')
-    a = reg(f[0]) << 4
-    imm = not f[1].startswith('r')
-    b = int(f[1], 0) & 15 if imm else reg(f[1])
-    if form in ('a', 'b'):
-        return (0x5000 | OP5.index(m) << 8 if m in OP5 else 0xe000 | OPE.index(m) << 8) | (form == 'b') << 11 | a | b
-    if form == 'e':
-        if m in ('round', 'addc', 'subc'): return 0xb000 | {'round': 0, 'addc': 6, 'subc': 7}[m] << 8 | a | b
-        return (0xb000 if imm else 0x9000) | ALU.index(m) << 8 | a | b
-    if m in ALU: return (0xa000 if imm else 0x8000) | ALU.index(m) << 8 | a | b
-    if m in BIT: return 0xa800 + (BIT.index(m) << 8) | a | b
-    if m == 'mov': return (0xa600 if imm else 0xbc00) | a | b
-    if m in ('movl', 'movh'): return (0x2000 if m == 'movl' else 0x3000) | reg(f[0]) << 8 | int(f[1], 0) & 255
-    if m == 'revb': return 0xc000 | a | b
-    raise ValueError(text)
-
-
 # Examples that contradict the rest of the manual: instruction -> what to leave out of the comparison.
 EXCUSED = {
     'addc.e r8, r14': (), 'or r4, r2': 'ge gt',              # 8001 is shown as positive
@@ -192,8 +165,10 @@ def test_manual(path):
     done, excused, bad = 0, 0, []
     for i, end in zip(at, at[1:] + [len(lines)]):
         text = re.sub(r'\s+', ' ', re.sub(r'^\s*Example\s*\d*\s+', '', lines[i])).strip()
-        try: w = asm(text)
-        except (ValueError, IndexError, TypeError): continue           # branches, loads, stores, control registers
+        if re.search(r'[\[%]', text): continue                         # loads, stores, control registers
+        try: w = encode(text)
+        except ValueError: continue                                    # branches to labels
+        if w >> 12 in (0, 1, 4): continue
         body = lines[i + 1:end]
         marks = [k for k, l in enumerate(body) if 'Architectural state' in l or 'Assembly Syntax' in l][:3] + [len(body)]
         if len(marks) < 3: continue
