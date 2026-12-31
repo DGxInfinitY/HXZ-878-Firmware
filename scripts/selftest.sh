@@ -106,6 +106,7 @@ echo "SCT3258 baseband (optional: update image from scripts/get_firmware.py --do
 SCT_HEX=${D878_SCT_HEX:-$("$PY" -c "import sys; sys.path.insert(0, '$ROOT/tools'); import hcfg; print(hcfg.sct_fw_path())")}
 if [ -f "$SCT_HEX" ]; then
 	check "image decrypts; ciphers match the vendor's own code (emulated)" "$PY" "$ROOT/tools/sct_fwunpack.py" selftest "$SCT_HEX"
+	check "zsp400emu.py: firmware routines with known answers, the manual's examples" "$PY" "$ROOT/tools/zsp400_test.py" "$SCT_HEX"
 else
 	flush; echo "  skip  (no SCT3258 update image; only needed to reverse engineer the baseband)"
 fi

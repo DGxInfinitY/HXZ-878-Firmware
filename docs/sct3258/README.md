@@ -41,7 +41,10 @@ ZSP module targets.
 To analyse it with the same workflow as the MCU firmware:
 
 - **`ghidra_zsp/`** — a Ghidra (SLEIGH) processor module for ZSP400 G1. It loads from the repo, so
-  nothing is installed into the Ghidra tree.
+  nothing is installed into the Ghidra tree. Some control registers carry the wrong names in it: its `%loop2`
+  is `%tc` (timers) or loop2 (`movl`/`movh`), its `%loop3` is `%imask` or loop3 (same rule), `%smode` is `%hwflag`,
+  `%c0` `%fmode`, `%c15` the real `%smode`, `%c25`/`%c26` loop2/loop3. So the decompiler does not connect a
+  `mov %c25`/`%c26` with the `agn2`/`agn3` loop it counts, and it ignores rounding, q15, saturation and circular buffers.
 - **`tools/sct_fwunpack.py`** — unpacks a vendor `.hex` update image into per-stream code/data
   images and a record list. The image is stored scrambled per word; this reverses it (the
   descrambler is the chip's own boot loader, read out of the firmware). `selftest` checks it against
@@ -180,8 +183,10 @@ current hand-off, at `data:0009`, is 72 bits). A table search found no IMBE tabl
   the RE tools against it.
 - `tools/sct_fwunpack.py` — unpack a vendor `.hex` into per-stream images and record lists;
   `selftest`.
-- `tools/zsp400emu.py` — ZSP400 interpreter: integer, 32-bit and MAC ops, no Viterbi/dmac/circular
-  buffers (ISA semantics in its docstring).
+- `tools/zsp400emu.py` — ZSP400 interpreter: every instruction of the ZSP400 manual, no interrupts, peripherals or
+  timing. Its docstring lists what is easy to get wrong when reading the firmware.
+- `tools/zsp400_test.py` — its tests: firmware routines with known answers and the manual's worked examples.
+- `docs/ref/zsp400_manual.pdf` / `.txt` — the ZSP400 architecture manual (`scripts/fetch_refs.sh`, not committed).
 - `tools/sctprobe.py` — live query of the chip's firmware version and mode acceptance (reboots the
   radio).
 - Shared MCU tools run against the baseband via `scripts/sct PROG …` (`trace`, `xrefs`, `decr`,

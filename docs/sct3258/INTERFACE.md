@@ -30,7 +30,16 @@ Addresses: chip code words are bare hex (`7aca`), chip data memory is `dXXXX`, M
   the oversize packet is not consumed. Empty ring → −1.
 - **TX:** `host_tx_packet` stages into the `d1ef4…` ring; cap `d1ef0+len+1 < 0x28b`; overflow →
   `host_tx_overflow_restart` (788c) drops the buffer and restarts the TX engine. `isr_host_tx` (03fe)
-  drains one word per IRQ.
+  drains one word per IRQ. With `d2197` = 0 (seen live) `host_tx_packet` polls the FIFO itself, so
+  `d1ef0` reads 0 between packets.
+  - The write pointer `d1ef2` wraps `217e` → `1ef4` in hardware: `host_tx_packet` loads `%c19`/`%c21` with the
+    ring bounds and sets `%c15` bit 3, the circular mode of `r14`. The decompiler does not show this for any
+    ring; look for `%c15` bit 3 (`r14`, `%c19`/`%c21`) and bit 2 (`r15`, `%c20`/`%c22`) in the disassembly.
+    `%c2` bits 12/13 (listed as `%loop3`, really `%imask`), cleared around the count update, mask the TX interrupts.
+  - A record is `a984`, `LEN-hi|61`, `TYPE|LEN-lo`, `data0|FID`, then two data bytes per word, low byte first.
+    So an acknowledge is 4 words (`a984 0061 0502 0018`) and a FID 3F read reply 5 (`a984 0061 2303 103f 0078`).
+  - Don't poke `d1ef1`/`d1ef2`: nothing resynchronises them while the count stays low. The chip then sends old
+    ring contents, and every reply comes out late by the distance added (emulated).
 - **Parser `host_packet_parse` (7aca):** word0-low `0x61` marker, `word0-hi|word1-lo` = LEN, TYPE in
   `d217f`. Routing uses only: **b7** (AMBE bypass → `17 0D` if a vocoder is loaded (`d0168`≠0), else
   `83a4`, a bare `ret`: no reply), **b6** (codec bypass → I²C passthrough `7a4a`, one write per byte pair, `17 07` on NAK,
