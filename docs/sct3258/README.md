@@ -41,10 +41,9 @@ ZSP module targets.
 To analyse it with the same workflow as the MCU firmware:
 
 - **`ghidra_zsp/`** — a Ghidra (SLEIGH) processor module for ZSP400 G1. It loads from the repo, so
-  nothing is installed into the Ghidra tree. Some control registers carry the wrong names in it: its `%loop2`
-  is `%tc` (timers) or loop2 (`movl`/`movh`), its `%loop3` is `%imask` or loop3 (same rule), `%smode` is `%hwflag`,
-  `%c0` `%fmode`, `%c15` the real `%smode`, `%c25`/`%c26` loop2/loop3. So the decompiler does not connect a
-  `mov %c25`/`%c26` with the `agn2`/`agn3` loop it counts, and it ignores rounding, q15, saturation and circular buffers.
+  nothing is installed into the Ghidra tree. It does not model rounding, saturation,
+  circular buffers, loads and stores in code memory or the shadow registers, so the decompiler does not show them:
+  look for writes to `%fmode` and `%smode` in the listing, and use the emulator for exact results.
 - **`tools/sct_fwunpack.py`** — unpacks a vendor `.hex` update image into per-stream code/data
   images and a record list. The image is stored scrambled per word; this reverses it (the
   descrambler is the chip's own boot loader, read out of the firmware). `selftest` checks it against
@@ -128,7 +127,7 @@ tool refuses one that would touch it, so a failed update should be repeatable (n
   words at every boot, so a modified loader should be able to load the stock app from flash, add our
   code, then start the app. Not tried yet.
 - **From the running app**: `ram_write_words` (2a4e) writes code RAM when its last argument is 0. It
-  sets `%c15` bit 4, which sends the stores to code memory; the vocoder overlay loader uses it every
+  sets `%smode` bit 4, which sends the stores to code memory; the vocoder overlay loader uses it every
   time it runs. Nothing exposes it to the MCU, so it needs a small routine of ours on the chip first.
 
 The firmware image is stored scrambled per word (several schemes, all reproduced in

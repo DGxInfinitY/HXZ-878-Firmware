@@ -32,10 +32,10 @@ Addresses: chip code words are bare hex (`7aca`), chip data memory is `dXXXX`, M
   `host_tx_overflow_restart` (788c) drops the buffer and restarts the TX engine. `isr_host_tx` (03fe)
   drains one word per IRQ. With `d2197` = 0 (seen live) `host_tx_packet` polls the FIFO itself, so
   `d1ef0` reads 0 between packets.
-  - The write pointer `d1ef2` wraps `217e` → `1ef4` in hardware: `host_tx_packet` loads `%c19`/`%c21` with the
-    ring bounds and sets `%c15` bit 3, the circular mode of `r14`. The decompiler does not show this for any
-    ring; look for `%c15` bit 3 (`r14`, `%c19`/`%c21`) and bit 2 (`r15`, `%c20`/`%c22`) in the disassembly.
-    `%c2` bits 12/13 (listed as `%loop3`, really `%imask`), cleared around the count update, mask the TX interrupts.
+  - The write pointer `d1ef2` wraps `217e` → `1ef4` in hardware: `host_tx_packet` loads `%cb0_beg`/`%cb0_end` with the
+    ring bounds and sets `%smode` bit 3, the circular mode of `r14`. The decompiler does not show this for any
+    ring; look for `%smode` bit 3 (`r14`, `%cb0_beg`/`%cb0_end`) and bit 2 (`r15`, `%cb1_beg`/`%cb1_end`) in the disassembly.
+    `%imask` bits 12/13, cleared around the count update, mask the TX interrupts.
   - A record is `a984`, `LEN-hi|61`, `TYPE|LEN-lo`, `data0|FID`, then two data bytes per word, low byte first.
     So an acknowledge is 4 words (`a984 0061 0502 0018`) and a FID 3F read reply 5 (`a984 0061 2303 103f 0078`).
   - Don't poke `d1ef1`/`d1ef2`: nothing resynchronises them while the count stays low. The chip then sends old
@@ -87,7 +87,7 @@ leaves a nonzero argument in r4: rejected too). "W" = write, "R" = read.
 | 0a | ANALOG_FEATURE | 4e2e | u16: b2 MSK, **b8 DTMF-det, b9 DTMF-after-deemph** (both read by analog RX) | bits 0/1/3 of the map are not read |
 | 10 | VOCODER_SEL | 2aee | `[type]`: 1/3/4/6 are license-gated; clears tone/carrier/auto state, sets `process_mode`, sets gates, loads the overlay whose trailer carries that type (§5). `4` AMBE+2, `10` analog, **`0C` = reload only the AMBE+2 half that analog overwrites; reported active type is 4**. `FF` = set `d0168=FF` only, no load | → `0D` if unlicensed or load fails; read `[d0168]` |
 | 12 | VOCODER_INI | 4d62 | `[any]` → re-inits enc+dec | always 0 |
-| 14 | CHIP_RESET | 4e0c | sets bit15 of `%c9` = soft reset *(inf)* | |
+| 14 | CHIP_RESET | 4e0c | sets bit 15 of `%ireq` = soft reset *(inf)* | |
 | 15 | CHIP_LOWPWR | 4d62 | `[mode]`: b5 ext-voc pin, b4 codec down, b3:0 1/2 stop work-mode, 3 periph off, 4 idle, 5 sleep (clocks gated, full reinit on wake), 6 halt | undone by a later write with b3:0=0 |
 | 16 | PARITY_ENABLE | 2d36 | **parsed and ignored — no parity code in the parser.** Must be the last field: anything after it → `17 06`. A `2F xx` trailer is taken as SYNC_MISS_COUNT | the spec implies parity works; it does not |
 | 17 | ACK_MESSAGE | stub(W) | write → `06`; read → `17 0F` | report-only in practice |
@@ -267,7 +267,7 @@ MSK data instead (prop low nibble 4 with b7 set, n 1–48).
 ### Vocoder overlays
 
 The overlay loader is the app writing its own code RAM: `overlay_copy_from_flash` (28ea) calls
-`ram_write_words` (2aaa: r4 dst, r5 src, r6 even word count, stack flag). Flag 0 sets `%c15` bit 4 around
+`ram_write_words` (2aaa: r4 dst, r5 src, r6 even word count, stack flag). Flag 0 sets `%smode` bit 4 around
 the `stdu` stores, which sends them to code memory; nonzero stores to data. The boot loader's
 `rec_store_chunk` (fb1c) is the same routine. `copy_dwords` (2a64) uses bit 5 with the same flag,
 presumably to read code memory *(inf)*.
@@ -300,7 +300,7 @@ loads the overlay and clears it. Nothing overwrites F800–FB0F afterwards. `mai
   address `000100`, command 3, words little-endian) or, if the first flash word is not `4353`,
   `hpi_src_*` (polls `fb02` b10, reads `fb01`; announces itself with `a984 0061 0002 0017`, i.e. `17 00`).
 - **Debug monitor `dbg_monitor` (f81c):** register dump and data block read/write over the DSP's debug
-  port (`%c31`), not HPI. Nothing in the loader calls it; how it is entered is unknown.
+  port (`%ded`), not HPI. Nothing in the loader calls it; how it is entered is unknown.
 - **Record pump `boot_record_pump` (fa00):** reads a header word; accepts lead `a88x` (code) /
   `a78x` (data); reads count + addr; pumps the record in 0x80-word chunks via `rec_store_chunk`
   (fb1c), then decrypts **in place by class** (`class = header & 0xfe`):
