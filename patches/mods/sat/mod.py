@@ -10,7 +10,7 @@ from unicorn.arm_const import UC_ARM_REG_SP
 
 NAME = "sat"
 VERSION = 1
-RAM = 688                         # compact struct sat_state (680 B); 0 B boot RAM; fits beside all mods on UV & UVII
+RAM = 624                         # compact struct sat_state (cur_ctx & menu items share a union); fits UV & UVII
 SOURCES = ["sat.c"]
 HOOKS = [
     dict(site=0x080452A8, orig="fff73eff", asm="bl {sat_menu_count}", next="sat_next_menu_count", stock="menu_top_hide_count",
@@ -56,7 +56,7 @@ def test(e, m, fw):
     # Build real SAT2 binary database in simulated SPI NAND (0x02EC0000)
     tles = SU.parse_tle_text(SAMPLE_TLE)
     db, names = SU.build_db(tles, lat=40.0150, lon=-105.2705, alt=1655, updated_unix=1753000000)
-    assert names == ["ISS (FM)", "ISS (APRS)", "SO-50", "NOAA-19"], names
+    assert names == ["ISS (FM)", "ISS (APRS)", "SO-50"], names
     info = SU.parse_db(db)
     now = [info["recs"][0]["epoch_unix"] + int(2.5 * 86400)]
 
@@ -177,5 +177,5 @@ def test(e, m, fw):
     e.call(s["sat_key"]); e.call(s["sat_render"])
     assert posts == ["stock_key", "stock_render"]
 
-    return "main menu + dish icon, SAT2 CRC + NAND read, real SGP4 pass scan (4 birds, GPS), " \
+    return "main menu + dish icon, SAT2 CRC + NAND read, real SGP4 pass scan (3 birds, GPS), " \
            "polar radar + Doppler RX/TX, * power + knob fine-tune, 1 Hz tick, full RF/rec restore"

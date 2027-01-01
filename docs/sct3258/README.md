@@ -41,7 +41,9 @@ ZSP module targets.
 To analyse it with the same workflow as the MCU firmware:
 
 - **`ghidra_zsp/`** — a Ghidra (SLEIGH) processor module for ZSP400 G1. It loads from the repo, so
-  nothing is installed into the Ghidra tree.
+  nothing is installed into the Ghidra tree. It does not model rounding, saturation,
+  circular buffers, loads and stores in code memory or the shadow registers, so the decompiler does not show them:
+  look for writes to `%fmode` and `%smode` in the listing, and use the emulator for exact results.
 - **`tools/sct_fwunpack.py`** — unpacks a vendor `.hex` update image into per-stream code/data
   images and a record list. The image is stored scrambled per word; this reverses it (the
   descrambler is the chip's own boot loader, read out of the firmware). `selftest` checks it against
@@ -122,11 +124,13 @@ tool refuses one that would touch it, so a failed update should be repeatable (n
 
 - **FID 3F** (above): data memory only, live, no reboot.
 - **Boot-loader records**: code and data memory, at reset. The MCU supplies the loader's first 1024
-  words at every boot, so a modified loader should be able to load the stock app from flash, add our
-  code, then start the app. Not tried yet.
+  words at every boot, so a modified loader loads the stock app from flash, adds our code, then starts
+  the app. This works on hardware with 07BA (`tools/sct_run.py`, `INTERFACE.md` §6): the chip boots normally,
+  runs our code when the MCU calls it, and nothing is written to flash.
 - **From the running app**: `ram_write_words` (2a4e) writes code RAM when its last argument is 0. It
-  sets `%c15` bit 4, which sends the stores to code memory; the vocoder overlay loader uses it every
-  time it runs. Nothing exposes it to the MCU, so it needs a small routine of ours on the chip first.
+  sets `%smode` bit 4, which sends the stores to code memory; the vocoder overlay loader uses it every
+  time it runs. Nothing exposes it to the MCU; `code_write` in `tools/sct_ram.s` is our equivalent, so
+  with `sct_run.py`'s boot done, new functions can be loaded and called without another reset.
 
 The firmware image is stored scrambled per word (several schemes, all reproduced in
 `tools/sct_fwunpack.py`); code you author yourself can use the loader's plain, unscrambled record
@@ -135,9 +139,10 @@ class.
 ### Memory budget
 
 - **Code RAM** is full once the vocoder is loaded. A receive-only P25 mode can reuse the encoder half,
-  `cd50`–`f7db` (10,892 words): only encoder code calls into it. `fb10`–`fb87` holds no code in the image, but
-  whether it stays unused after boot is not known. The analog overlay uses the same
-  space. An app without DMR would free roughly 12,800 words more.
+  `cd50`–`f7db` (10,892 words): only encoder code calls into it. The analog overlay uses the same
+  space. `0088`–`02d2` (587 words) is the app's debug monitor, reached only from the debug interrupt: free for our
+  code. `fb1c`–`fb47` looks empty in the image but is not free: the app still calls the loader's record
+  routines there to unpack its overlays, and a boot with our code over them gets no reply. An app without DMR would free roughly 12,800 words more.
 - **Data RAM** appears to be 32K words (sampled addresses from `d8000` up all read `ffff`; 05NJ hardware).
   In 07BA nothing in the image refers to data between `d6ae2`, the end of the analog mode's variables, and the
   stack, which grows down from `d7b7e`. How deep the stack gets has only been measured with 05NJ: about
@@ -169,7 +174,8 @@ current hand-off, at `data:0009`, is 72 bits). A table search found no IMBE tabl
 
 ## Open threads
 
-- Not yet tried: changing a table the modem is actively using mid-run; running custom code; whether custom boot-loaded code can coexist with the stock app.
+- Not yet tried: changing a table the modem is actively using mid-run; our own code on the chip during DMR or analog traffic; calling it from the app's tasks
+  instead of from the MCU; its cycle cost.
 - Stack depth with P25 code added, and the cycle cost of DMR voice decoding.
 - The `alt` (dPMR) field payloads.
 
@@ -180,8 +186,19 @@ current hand-off, at `data:0009`, is 72 bits). A table search found no IMBE tabl
   the RE tools against it.
 - `tools/sct_fwunpack.py` — unpack a vendor `.hex` into per-stream images and record lists;
   `selftest`.
-- `tools/zsp400emu.py` — ZSP400 interpreter: integer, 32-bit and MAC ops, no Viterbi/dmac/circular
-  buffers (ISA semantics in its docstring).
+- `tools/zsp400emu.py` — ZSP400 interpreter: every instruction of the ZSP400 manual, no interrupts, peripherals or
+  timing. Its docstring lists what is easy to get wrong when reading the firmware.
+- `tools/zsp400asm.py FILE.s [ORG]` — assembler: the syntax of the Ghidra listing plus labels, `li`, `.org`, `.word`,
+  `.equ`; firmware names are known. `tools/zsp_crc16.s` is an example, tested in the emulator and on the chip.
+- `tools/zsp400_test.py` — its tests: firmware routines with known answers and the manual's worked examples.
+- `tools/sct_run.py` — boot the chip in the radio with our code (`tools/sct_ram.s`) in RAM and call it; `rehearse`
+  does it all in the emulator.
+- `tools/sct_compare.py` — runs 152 instruction forms, the branches and circular buffers on pseudo-random values on
+  the chip and in the emulator (`tools/sct_probe.s`) and compares checksums. They agree. Not covered: cycles, interrupts,
+  peripherals, sticky flags, a circular pointer that starts outside its buffer (there they differ). Run it after
+  changing the emulator.
+- `tools/watchdog.py` — makes the radio power cycle itself if a test hangs it.
+- `docs/ref/zsp400_manual.pdf` / `.txt` — the ZSP400 architecture manual (`scripts/fetch_refs.sh`, not committed).
 - `tools/sctprobe.py` — live query of the chip's firmware version and mode acceptance (reboots the
   radio).
 - Shared MCU tools run against the baseband via `scripts/sct PROG …` (`trace`, `xrefs`, `decr`,

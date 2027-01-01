@@ -1,9 +1,9 @@
 # AnyTone AT-D878UV AI Firmware Kitchen
 
 **Add features to your AnyTone 878 by describing them in plain English.**  
-*(Waterfall spectrum scope, software APRS RX without Bluetooth, KISS TNC over USB, an AIS ship receiver, a much faster scan, and whatever else you want to invent.)*
+*(A signal scope with waterfall, software APRS RX without Bluetooth, KISS TNC over USB, an AIS ship receiver, a much faster scan, and whatever else you want to invent.)*
 
-![The waterfall scope, APRS receive and TNC mode, captured from the radio's own screen](docs/img/demo.gif)
+![The signal scope, APRS receive, TNC mode, AIS ship receiver and battery voltage on the radio's screen](docs/img/demo.gif)
 
 > **⚠️ Looking for a `.bin` file to download?**  
 > **There isn't one here.** This repo does not distribute pre-built firmware. Instead, **it turns an AI coding tool (like Claude Code) into an expert AnyTone firmware engineer.** You feed it your stock AnyTone 4.00 firmware file, tell it which mods you want (or invent new ones), and it patches, compiles, and flashes the radio for you.
@@ -23,7 +23,7 @@ An actual human here, writing this with my fleshy phalanges. There are too many 
 
 Just tell your AI agent to apply any (or all) of these included mods to your firmware (details in [Features](docs/features.md)):
 
-* **Waterfall Spectrum Scope:** Live, tunable RF spectrum waterfall right on the radio's screen.
+* **Signal Scope:** Sweeps a band, finds the signals and lists them, with a live spectrum and waterfall right on the radio's screen. One key to listen in.
 * **Software APRS Decoder:** Add APRS RX to *any* 878UV. No Bluetooth module required.
 * **KISS TNC over USB:** Run APRS clients, packet BBS, or Winlink over your standard programming cable.
 * **AIS Marine Receiver:** Park on 161.975 or 162.025 MHz and receive ship beacons. Name, MMSI, course, speed and distance to the APRS inbox.
@@ -59,7 +59,7 @@ Just tell your AI agent to apply any (or all) of these included mods to your fir
 3. **Start your AI agent** (e.g., run `claude` in the directory—it will automatically read `CLAUDE.md` and learn the radio's internals).
 4. **Talk to it like a human:**
    * *"Back up my radio, then build and flash the baseline debug firmware using my 4.00 file."*
-   * Once that's done, say: *"Apply the waterfall scope and knob-scroll mods, then flash my radio."*
+   * Once that's done, say: *"Apply the signal scope and knob-scroll mods, then flash my radio."*
 
 The baseline debug firmware adds the hooks the agent uses to talk to the radio. The first flash goes through the bootloader (hold PTT+PF3 when asked); after that, flashing is buttonless.
 
@@ -71,7 +71,7 @@ The baseline debug firmware adds the hooks the agent uses to talk to the radio. 
 
 ### Where to Go Next
 
-* **[Features & Usage](docs/features.md):** How to operate the waterfall scope, fast scan, scan stop, knob menus, volume control, battery voltage, KISS TNC and AIS receiver on the radio.
+* **[Features & Usage](docs/features.md):** How to operate the signal scope, fast scan, scan stop, knob menus, volume control, battery voltage, KISS TNC and AIS receiver on the radio.
 * **[Setup & Internals](docs/setup.md):** Install steps, safety rules, and how the memory-hooking harness works
 
 ### License

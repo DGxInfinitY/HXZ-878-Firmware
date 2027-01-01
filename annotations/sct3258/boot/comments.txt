@@ -1,5 +1,5 @@
 f800 PRE Reset entry. The only plaintext part of the loader (f800-f81b): XORs f81c-fbff with 04F2 in place, sets the stack to 7B7F, jumps to boot_record_pump.
-f81c PRE On-chip debug monitor over the debug port (data %c31, second word %tpc, handshake %smode b0/b1). Sends all registers, then serves commands: top nibble 4 = read block, 8 = write block (count in the low 12 bits, address in %c31), A = misc, 0 = spin, anything else = restore registers and reti. Nothing in the loader calls it.
+f81c PRE On-chip debug monitor over the debug port (data %ded, second word %tpc, handshake %hwflag b0/b1). Sends all registers, then serves commands: top nibble 4 = read block, 8 = write block (count in the low 12 bits, address in %ded), A = misc, 0 = spin, anything else = restore registers and reti. Nothing in the loader calls it.
 f924 PRE Falls through into dbg_exchange_wait; it is called through r0 by dbg_monitor.
 f938 PRE One SPI byte: *spi_tx_ptr++ to mmio f900, mmio f901 to *spi_rx_ptr++; releases chip select on the last byte.
 f990 PRE f990-f996: bare returns with no caller found.

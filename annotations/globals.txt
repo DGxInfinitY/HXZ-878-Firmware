@@ -4,6 +4,7 @@
 2000130A OSRunning              u8
 20013930 OSTCBPrioTbl           ptr[64] # uC/OS-II: TCB per priority (OSTaskCreate reserves with 1); 0 = priority free
 200012FD OSIntNesting           u8
+200012FF OSPrioCur              u8     # priority of the running task
 20000DE8 os_flags_usb_dmr       ptr    # OS_FLAG_GRP*: 0x10 wakes p3, 0x08 wakes p8 (posted 0x18 every 10 ms)
 20000944 key_mbox               ptr    # OS_EVENT* p10 mailbox
 2000093C key_done_sem           ptr    # posted by p10 after each key
@@ -391,3 +392,39 @@
 2000081C gps_fix_valid          u8     # 1 = GPS has a valid position fix (gates aprs_calc_dist_bearing live coords)
 20005C76 gps_lat_str            u8[15] # own live GPS latitude ASCII in decimal degrees + N/S (e.g. "40.12345N")
 20005C85 gps_lon_str            u8[15] # own live GPS longitude ASCII in decimal degrees + E/W (e.g. "105.23456W")
+20007638 ui_line_buf            -      # text line being built by the paint functions before ui_text_field
+2000ABA8 digi_aprs_view_idx     u8[32] # Digi APRS Info: index entry being viewed (+2 DMR ID BCD)
+2000AA72 digi_aprs_view_rec     u8[100] # Digi APRS Info: record text being viewed
+2000AB3A digi_aprs_speed_buf    -      # knots as text, converted in place to km/h or mph
+20005DA9 dist_str               -      # output of dist_to_str (radio_settings[0xBD]: 0 = m/km, 1 = ft/mi)
+20000BED rf_cmd_cur             u8     # command p7 is carrying out (rf_cmd_apply_lo/_hi); table in docs/rf.md
+20000BEC rf_cmd_mail            u8     # last code given to rf_cmd_post
+20000BF4 rf_cmd_mbox            ptr    # OS_EVENT* of the RF command mailbox
+20000BF0 tx_tail_timer          u8     # 10 ms ticks of squelch tail left before rf_cmd 5 ends the transmission
+20000BF1 tx_tail_active         u8     # 1 while the tail is being sent
+20000BF2 pll_check_holdoff      u8     # rf_pll_lock_watchdog waits until 0
+20000E65 aprs_tx_on             u8     # 1 while rf_tx_aprs_afsk owns the transmitter
+20000C04 at1846_gpio3_state     u8     # last argument of at1846_gpio3_set
+20000C02 tone_burst_on          u8     # TBST tone running (rf_cmd 0x10 toggles it)
+20000044 at1846_reg1c           u16    # latest AT1846S reg 0x1C: 9/8 CTCSS1/2, 7/6 DCS +/-, 5 phase shift, 1 VOX, 0 squelch
+2000003F ana_tail_tone_seen     u8     # other station's squelch tail detected
+20000038 ana_subaudio_ok        u8     # RX CTCSS/DCS matches (debounced)
+20000053 wx_alarm_tone_on       u8     # 1050 Hz weather alarm tone present (debounced)
+2000FA0C sct_chan_kind          u8     # item 1/0: 1 analog, 2 digital only, 3 mixed with analog TX, 4 mixed with digital TX (stock also uses 4 for digital channels)
+2000FA0D sct_vocoder_sel        u8     # item 1/1: wanted VOCODER_SEL; 0x10 analog/none, 0x0C AMBE+2
+2000FA51 dcdm_enabled           u8     # item 1/0x11: dual capacity direct mode, chan+0x21 [3:2]
+2000FA52 dmr_slot_suit          u8     # item 1/0x16: Slot Suit, use whichever slot is free / active
+2000FA9B dmr_voice_headers      u8     # item 2/6: extra voice LC headers before a call; also in DMR_CALL_OPTION
+2000120F sct_busy               u8     # 1 = an operation is running; most sct_command calls return -6
+20001214 sct_busy_timeout       u16    # ticks left for the running operation
+200011E8 sct_asleep             u8     # chip put to sleep by sct_sleep_enter
+200011C7 sct_protocol           u8     # 2 = DMR, the only one this firmware has
+2001263F dmr_call_phase         u8     # 0 idle, 1 call active, 2 ending
+20012DDC dcdm_ct_state          u8     # channel timing state machine (ETSI TS 102 361-2)
+20012DDD dcdm_on                u8     # dual capacity direct mode running
+20012DE4 dcdm_sync_age          u16    # 500 ms units, 1200 = timing lost
+20012DE6 dcdm_generation        u8
+20012DE8 dcdm_leader_id         u32    # 20 bit
+20012DED dcdm_leader_di         u8     # dynamic identifier, 2 bits; higher wins
+20012DF0 dcdm_own_id            u32    # 20 bit, random
+20012DF4 dcdm_own_di            u8

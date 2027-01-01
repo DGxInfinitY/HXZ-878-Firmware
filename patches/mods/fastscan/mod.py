@@ -121,9 +121,12 @@ def test(e, m, fw):
     kp = dict(calls=0, stop_at=0)                 # keypad_scan: stop_at = n stops the scan on the n-th poll
 
     def keys(e):
+        assert e.r8(fw["OSPrioCur"]) == 14, "keypad_scan outside p14: it waits for p10, so p10 would wait for itself"
         kp["calls"] += 1
         if kp["calls"] == kp["stop_at"]:
             e.w8(SCAN_MODE, 0); e.w8(SCAN_IDX, 36)   # Scan key -> scan_stop: idx = zone position
+
+    e.w8(fw["OSPrioCur"], 14)                     # scan_tick runs on p14
 
     def sem(d):
         def f(e):
@@ -327,6 +330,12 @@ def test(e, m, fw):
     f, sk, dw, ap = vstep(14150000)
     assert f == 14150500 and sk == 0 and dw == 4, (f, sk, dw)
     e.w8(S + O_ENABLED, 1)
+    # Scan key in VFO mode: scan_start takes the first step on p10 while p14 waits for it: stock's step, no polls
+    e.w8(fw["OSPrioCur"], 10)
+    kp["calls"] = 0
+    f, sk, dw, ap = vstep(14150000)
+    assert f == 14150500 and sk == 0 and dw == 4 and ap == 1 and kp["calls"] == 0, (f, sk, dw, ap, kp)
+    e.w8(fw["OSPrioCur"], 14)
     # a key stop between VFO probes: scan_stop saved the VFO at the current frequency; it stays there
     saved = []
     e.stub(fw["chan_rec_save_current"], lambda e: saved.append(int(e.read(REC, 4).hex())))   # stock vfo_step
@@ -354,4 +363,4 @@ def test(e, m, fw):
     e.call(sy["fastscan_draw_name"], 2, 0, 0x9B, 0x10)
     assert got == [14100000, b"PROB", 14112500, b"REAL"], got
     e.w8(S + O_DISP_ON, 0)
-    return "key polls between probes stop the scan (memory: no record load; VFO: frequency kept), walking display via painter hooks (radio state untouched, off with the backlight), VFO scan (range wrap, band-wide, region edge handed back, budget, zone-channel side and disabled = stock), stop while probing (no record load, index left alone), frequency cache (one NAND read per entry, flushed after a 2 s gap), real scan_mem_step: floors learnt, only hot channels applied, band front ends, probe setup + 0x5A restore, budget -> quiet apply with 1-tick dwell, disabled = stock, out-of-range -> stock"
+    return "key polls between probes stop the scan (memory: no record load; VFO: frequency kept), walking display via painter hooks (radio state untouched, off with the backlight), VFO scan (range wrap, band-wide, region edge handed back, budget, zone-channel side and disabled = stock), stop while probing (no record load, index left alone), frequency cache (one NAND read per entry, flushed after a 2 s gap), first VFO step on p10 (Scan key) = stock, real scan_mem_step: floors learnt, only hot channels applied, band front ends, probe setup + 0x5A restore, budget -> quiet apply with 1-tick dwell, disabled = stock, out-of-range -> stock"

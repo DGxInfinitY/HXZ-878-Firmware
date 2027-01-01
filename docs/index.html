@@ -125,18 +125,19 @@
   </div>
 
   <div class="card">
-    <h2>2. Included HXZ 878 Firmware Mods (v1.3)</h2>
+    <h2>2. Included HXZ 878 Firmware Mods (v1.4)</h2>
     <ul>
       <li><strong>Wireless BLE KISS TNC (<code>tnc v2</code>):</strong> 1200-baud AX.25 KISS TNC over USB and stock Bluetooth BLE (<code>0xFFE1</code>) — zero BT-chip reflashing, works with <strong>AnyTone KISS Bridge</strong> on Android (APRS++, APRSdroid, WoAD) and <code>tools/bt_kiss.py</code> on Linux.</li>
       <li><strong>On-Device Satellite Tracker (<code>sat v1</code>):</strong> Vallado SGP4 pass predictor, live GPS observer lock, polar sky radar, and Doppler RX/TX tuning. Update TLEs via <code>tools/sat_update.py</code>.</li>
-      <li><strong>Main Menu Launchers:</strong> One-click Main Menu entries &amp; icons for <strong>TNC Mode</strong>, <strong>AIS</strong>, <strong>Scope</strong>, and <strong>Satellite</strong>.</li>
+      <li><strong>New Signal Scope (<code>scope v3</code>):</strong> 3–4× faster sweeps (2 m in 0.8 s, full VHF in 11 s), lists up to 40 signals, <code>#</code> one-key live listen, 9 ranges, 30 s peak hold, plus Main Menu launcher &amp; icon.</li>
+      <li><strong>Upgraded AIS Receiver (<code>ais v2</code>):</strong> Retrained equalizer with low-cut disabled (weak-signal decode 0% → 32%, strong 69% → 96%) + Main Menu <code>Ch A / -&gt;Ch B / Exit</code> launcher.</li>
       <li><strong>Battery Display Toggle (<code>volts v2</code>):</strong> Switch between exact voltage and stock bars in <em>Menu → Settings → Radio Set → Display Func</em>.</li>
-      <li><strong>Core Kitchen Mods:</strong> Band unlock r1, debug channel v2, <code>ais v2</code>, <code>scope v2</code>, <code>knobmenu</code>, <code>fastscan</code>, <code>scanstay</code>, <code>finevol</code>, <code>dmrmodem</code>, and buttonless <code>selfflash</code>.</li>
+      <li><strong>Core Kitchen Mods:</strong> Band unlock r1, debug channel v2, <code>fastscan</code> (VFO-scan lockup fixed), <code>scanstay</code>, <code>knobmenu</code>, <code>finevol</code>, <code>dmrmodem</code>, and buttonless <code>selfflash</code>.</li>
     </ul>
     <div class="links">
       <a class="btn" href="https://github.com/DGxInfinitY/HXZ-878-Firmware/releases/latest">Download AnyTone KISS Bridge APK</a>
-      <a class="btn secondary" href="https://github.com/DGxInfinitY/HXZ-878-Firmware/blob/main/android/anytone_kiss_bridge/README.md">Android Bridge Guide</a>
-      <a class="btn secondary" href="https://github.com/DGxInfinitY/HXZ-878-Firmware/blob/main/docs/features.md">Feature Guide</a>
+      <a class="btn secondary" href="https://github.com/DGxInfinitY/HXZ-878-Firmware/blob/master/android/anytone_kiss_bridge/README.md">Android Bridge Guide</a>
+      <a class="btn secondary" href="https://github.com/DGxInfinitY/HXZ-878-Firmware/blob/master/docs/features.md">Feature Guide</a>
       <a class="btn secondary" href="https://github.com/DGxInfinitY/HXZ-878-Firmware">GitHub Repo</a>
     </div>
   </div>
@@ -161,19 +162,19 @@ const PATCHES = [
     model: "D878UVII Plus (V4.00)",
     tag: "D878UV2",
     stem: "D878UVII_V4.00_20250725",
-    zipName: "HXZ_D878UVII_V4.00_v1.3.zip",
+    zipName: "HXZ_D878UVII_V4.00_v1.4.zip",
     stockLen: 931392,
     stockSha: "8f840cfcfc1b21f5e74f63274616fd0d41379497b1e39f1e98bb1d8d4a7c07e3",
-    url: "./patches/HXZ_D878UVII_V4.00_v1.3.hxzp"
+    url: "./patches/HXZ_D878UVII_V4.00_v1.4.hxzp"
   },
   {
     model: "D878UV (V4.00)",
     tag: "D878UV",
     stem: "D878UV_V4.00_20250725",
-    zipName: "HXZ_D878UV_V4.00_v1.3.zip",
+    zipName: "HXZ_D878UV_V4.00_v1.4.zip",
     stockLen: 931328,
     stockSha: "aae150dc3ff767b54a8364a8467367d22a1b43b8d9a2232c191a10461b5cf6d5",
-    url: "./patches/HXZ_D878UV_V4.00_v1.3.hxzp"
+    url: "./patches/HXZ_D878UV_V4.00_v1.4.hxzp"
   }
 ];
 

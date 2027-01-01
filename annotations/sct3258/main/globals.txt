@@ -332,3 +332,10 @@
 6ADC tone_phase             -      # 28-bit phase of tone 1
 3267 voice_path_off         -      # 1 = the voice frame routes skip encoder and decoder; set by WORK_MODE debug values other than 0, 8, 9, 15
 329D codec_wait_off         -      # WORK_MODE debug 6 with loops: the 20 ms tasks don't wait for the codec
+1EED host_tx_reply_words    -      # length host_tx_reply sends, set from build_reply_packet
+1EF0 host_tx_count          -      # words queued in host_tx_ring
+1EF1 host_tx_rd             -      # read pointer, wrapped by code at 217e
+1EF2 host_tx_wr             -      # write pointer, wrapped by the r14 circular buffer (%cb0_beg/%cb0_end) in host_tx_packet
+1EF4 host_tx_ring           -      # 650 words, 1ef4-217d
+1C5E host_tx_type           -      # TYPE byte of the reply being built
+21A0 host_tx_buf_ptr        -      # where build_reply_packet writes, host_tx_reply reads

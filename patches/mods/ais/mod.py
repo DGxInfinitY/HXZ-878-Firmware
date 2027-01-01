@@ -68,7 +68,7 @@ def vectors():
 def test(e, m, fw):
     import unicorn.arm_const as U
     s = m["syms"]
-    chip = {0x30: 0x4026, 0x33: 0x4493, 0x58: 0x8085}
+    chip = {0x30: 0x4026, 0x33: 0x4493, 0x40: 0x0030, 0x58: 0x8085}
     BOOT1 = {0: 0xB, 1: 0xB, 2: 0xB, 3: 0xB, 4: 0xC, 5: 0xC, 6: 0x14}   # page-1 0x00-0x06 as the radio boots
     page1, page, pwm = dict(BOOT1), [0], []
     tim, frames, shows, texts, tx = [], [], [], [], []
@@ -175,7 +175,7 @@ def test(e, m, fw):
     assert e.r8(fw["radio_settings"] + 0x2D) == 0, "dual watch not paused"
     assert e.r8(fw["radio_settings"] + DW_SAVED) == 1, "pause not recorded in the settings page"
     assert posts == [0x7FFFFFFF], "screen not redrawn: %s" % posts
-    assert chip[0x30] == 0x7026 and chip[0x33] == 0x44DD and chip[0x58] == 0x80E5 and chip[0x15] == 0x1F00, chip
+    assert chip[0x30] == 0x7026 and chip[0x33] == 0x44DD and chip[0x58] == 0x80E5 and chip[0x15] == 0x1F00 and chip[0x40] == 0x0031, chip
     assert all(page1[k] == 0x3F44 for k in range(16)) and page1[0x12] == 0xE0EB and page[0] == 0, page1
     assert chip[0x0A] == 0x43A0, "page-1 table landed on page 0"
     assert not pwm, "tracking filter moved off 162 MHz"
@@ -204,17 +204,17 @@ def test(e, m, fw):
     for f in ("rx_freq_10hz", "rx_freq_a"):
         e.w32(fw[f], AIS_HZ)
     e.w32(fw["rx_freq_b"], 14565000)
-    chip.update({0x30: 0x4026, 0x33: 0x4493, 0x58: 0x8085})
+    chip.update({0x30: 0x4026, 0x33: 0x4493, 0x40: 0x0030, 0x58: 0x8085})
     p14()
     assert chip[0x30] == 0x7026 and chip[0x33] == 0x44DD
     # a stock RX command reloads the profile: ours is back before the task lets go of the bus
     def reload(e):
-        chip.update({0x30: 0x4026, 0x33: 0x4493, 0x58: 0x8085})
+        chip.update({0x30: 0x4026, 0x33: 0x4493, 0x40: 0x0030, 0x58: 0x8085})
     e.stub(fw["rf_cmd_apply_lo"], reload)
     n0 = e.r32(m["ram"] + OFF_REAPPLIED)
     pwm.clear()
     e.call(s["ais_apply_lo"], 1)
-    assert chip[0x30] == 0x7026 and chip[0x33] == 0x44DD and chip[0x58] == 0x80E5, chip
+    assert chip[0x30] == 0x7026 and chip[0x33] == 0x44DD and chip[0x58] == 0x80E5 and chip[0x40] == 0x0031, chip
     assert page1.get(0x07) == 0x3F44 and page[0] == 0 and pwm == [3600], (page1, pwm)
     assert e.r32(m["ram"] + OFF_REAPPLIED) == n0 + 1
     for f in ("rx_freq_10hz", "rx_freq_a"):

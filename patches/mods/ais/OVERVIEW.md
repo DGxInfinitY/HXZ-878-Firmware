@@ -23,7 +23,9 @@ AIS receive (ships only) shown through the stock APRS UI. User guide: `docs/feat
 ## Receive recipe (every part required)
 - 25 kHz filter: 0x30[13:12]=11 + RX restart, 0x0A=43a0, 0x15=1f00.
 - Stock DMR-profile AGC (analog AGC fades audio in over ~8 ms and eats the preamble); 0x58=0x80E5.
-- 33-tap equalizer (`tools/ais_eq25k.json`): a plain slicer decodes nothing, and clean synthetic GMSK doesn't pass without it either.
+- 0x40=0x0031: bit 0 keeps the audio below 300 Hz, where GMSK has much of its energy. Stock writes 0x30 on analog channels and 0x31 on digital ones, so the mod must pin it.
+- 33-tap equalizer (`tools/ais_eq25k.json`): a plain slicer decodes nothing, and clean synthetic GMSK doesn't pass without it either. **It fits one chip setup only:** weights trained for the other 0x40 value decode nothing. After changing anything that alters the audio, retrain, compare live and re-record the build test's bursts with `eqlab.py` (`record`, `fit`, `live`, `vectors`; in this directory).
+- Low cut off + retrained, against 0x40=30 with its own weights (HackRF, 120 bursts each, +-600 Hz carrier error): 32% against 0% decoded at the weakest level tried, 88/65 a little above it, 96/69 strong.
 - A deframer per sample phase; CRC repair of ≤2 weak levels behind a quality gate ((mean|a|)²/mean a² ≥ 195/256). Without the gate repair starves real bursts.
 - No effect: 0x3A, 0x62.
 
@@ -35,6 +37,7 @@ AIS receive (ships only) shown through the stock APRS UI. User guide: `docs/feat
 - Soft mute 0x47 isn't rewritten by stock retunes: restore it by hand after experiments.
 
 ## Gotchas
+- **Test ships end up in the owner's APRS inbox** (NAND) when the mod runs on the test frequency: send type 4 reports (counted, never shown), or zero the mod's `wq` (RAM base + 1168) while they are on the air. `aistx.py`'s ships are stored.
 - **Don't poll the radio during reception:** chip-register reads over the debug channel in a loop drop decodes to zero. Read the mod's counters after the transmission.
 - Test tools: `tools/aistx.py` (HackRF ships on 145.650; refuses the AIS channels; transmits only with `--send`; `--error` trims the HackRF's offset), `tools/aiscap.py` (PC0 snapshots), `tools/aisprobe.py`/`aissweep.py` (register sweeps; these transmit). Host scripts touch the chip only inside `aiscap.Cap.bus()`.
 - PTT refusal verified only in emulation.

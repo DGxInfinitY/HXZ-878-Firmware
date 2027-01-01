@@ -30,7 +30,16 @@ Addresses: chip code words are bare hex (`7aca`), chip data memory is `dXXXX`, M
   the oversize packet is not consumed. Empty ring → −1.
 - **TX:** `host_tx_packet` stages into the `d1ef4…` ring; cap `d1ef0+len+1 < 0x28b`; overflow →
   `host_tx_overflow_restart` (788c) drops the buffer and restarts the TX engine. `isr_host_tx` (03fe)
-  drains one word per IRQ.
+  drains one word per IRQ. With `d2197` = 0 (seen live) `host_tx_packet` polls the FIFO itself, so
+  `d1ef0` reads 0 between packets.
+  - The write pointer `d1ef2` wraps `217e` → `1ef4` in hardware: `host_tx_packet` loads `%cb0_beg`/`%cb0_end` with the
+    ring bounds and sets `%smode` bit 3, the circular mode of `r14`. The decompiler does not show this for any
+    ring; look for `%smode` bit 3 (`r14`, `%cb0_beg`/`%cb0_end`) and bit 2 (`r15`, `%cb1_beg`/`%cb1_end`) in the disassembly.
+    `%imask` bits 12/13, cleared around the count update, mask the TX interrupts.
+  - A record is `a984`, `LEN-hi|61`, `TYPE|LEN-lo`, `data0|FID`, then two data bytes per word, low byte first.
+    So an acknowledge is 4 words (`a984 0061 0502 0018`) and a FID 3F read reply 5 (`a984 0061 2303 103f 0078`).
+  - Don't poke `d1ef1`/`d1ef2`: nothing resynchronises them while the count stays low. The chip then sends old
+    ring contents, and every reply comes out late by the distance added (emulated).
 - **Parser `host_packet_parse` (7aca):** word0-low `0x61` marker, `word0-hi|word1-lo` = LEN, TYPE in
   `d217f`. Routing uses only: **b7** (AMBE bypass → `17 0D` if a vocoder is loaded (`d0168`≠0), else
   `83a4`, a bare `ret`: no reply), **b6** (codec bypass → I²C passthrough `7a4a`, one write per byte pair, `17 07` on NAK,
@@ -78,7 +87,7 @@ leaves a nonzero argument in r4: rejected too). "W" = write, "R" = read.
 | 0a | ANALOG_FEATURE | 4e2e | u16: b2 MSK, **b8 DTMF-det, b9 DTMF-after-deemph** (both read by analog RX) | bits 0/1/3 of the map are not read |
 | 10 | VOCODER_SEL | 2aee | `[type]`: 1/3/4/6 are license-gated; clears tone/carrier/auto state, sets `process_mode`, sets gates, loads the overlay whose trailer carries that type (§5). `4` AMBE+2, `10` analog, **`0C` = reload only the AMBE+2 half that analog overwrites; reported active type is 4**. `FF` = set `d0168=FF` only, no load | → `0D` if unlicensed or load fails; read `[d0168]` |
 | 12 | VOCODER_INI | 4d62 | `[any]` → re-inits enc+dec | always 0 |
-| 14 | CHIP_RESET | 4e0c | sets bit15 of `%c9` = soft reset *(inf)* | |
+| 14 | CHIP_RESET | 4e0c | sets bit 15 of `%ireq` = soft reset *(inf)* | |
 | 15 | CHIP_LOWPWR | 4d62 | `[mode]`: b5 ext-voc pin, b4 codec down, b3:0 1/2 stop work-mode, 3 periph off, 4 idle, 5 sleep (clocks gated, full reinit on wake), 6 halt | undone by a later write with b3:0=0 |
 | 16 | PARITY_ENABLE | 2d36 | **parsed and ignored — no parity code in the parser.** Must be the last field: anything after it → `17 06`. A `2F xx` trailer is taken as SYNC_MISS_COUNT | the spec implies parity works; it does not |
 | 17 | ACK_MESSAGE | stub(W) | write → `06`; read → `17 0F` | report-only in practice |
@@ -258,7 +267,7 @@ MSK data instead (prop low nibble 4 with b7 set, n 1–48).
 ### Vocoder overlays
 
 The overlay loader is the app writing its own code RAM: `overlay_copy_from_flash` (28ea) calls
-`ram_write_words` (2aaa: r4 dst, r5 src, r6 even word count, stack flag). Flag 0 sets `%c15` bit 4 around
+`ram_write_words` (2aaa: r4 dst, r5 src, r6 even word count, stack flag). Flag 0 sets `%smode` bit 4 around
 the `stdu` stores, which sends them to code memory; nonzero stores to data. The boot loader's
 `rec_store_chunk` (fb1c) is the same routine. `copy_dwords` (2a64) uses bit 5 with the same flag,
 presumably to read code memory *(inf)*.
@@ -291,7 +300,8 @@ loads the overlay and clears it. Nothing overwrites F800–FB0F afterwards. `mai
   address `000100`, command 3, words little-endian) or, if the first flash word is not `4353`,
   `hpi_src_*` (polls `fb02` b10, reads `fb01`; announces itself with `a984 0061 0002 0017`, i.e. `17 00`).
 - **Debug monitor `dbg_monitor` (f81c):** register dump and data block read/write over the DSP's debug
-  port (`%c31`), not HPI. Nothing in the loader calls it; how it is entered is unknown.
+  port (`%ded`), not HPI. Nothing in the loader calls it. The app has its own copy at `0088`, entered from the
+  debug vector at `0010`.
 - **Record pump `boot_record_pump` (fa00):** reads a header word; accepts lead `a88x` (code) /
   `a78x` (data); reads count + addr; pumps the record in 0x80-word chunks via `rec_store_chunk`
   (fb1c), then decrypts **in place by class** (`class = header & 0xfe`):
@@ -306,6 +316,13 @@ loads the overlay and clears it. Nothing overwrites F800–FB0F afterwards. `mai
   push plaintext class-`0x80` code / `0x81` data records. This happens at reset, but need not
   replace the app: the MCU supplies the stub, so it could pump the flash records, then ours over HPI, before
   the `a382` start record's jump (`fa92`–`fa98`) *(inf, not tried)*.
+- **Our code in the stub (confirmed on hardware, `tools/sct_run.py`):** the stub's debug monitor (`f81c`–`f923`)
+  is replaced by our code, and the `call r7` at `fa98` that starts the app by a branch to it. It copies the
+  resident part to `0088` and then starts the app. Afterwards the MCU points field 74's handler
+  (data `16c4`, stock `2aec`) at the resident `run` routine, which calls the function named in a mailbox at
+  data `6b00`. The first overlay the app loads overwrites `f800`–`fb0f`, so nothing may stay there.
+- **After writing code memory our code does `biti %smode,9`**, as the monitor does, apparently to drop stale
+  prefetched instructions *(inf; not tried without)*. The app's `ram_write_words` doesn't.
 
 ## 7. The FID 3F access path (live-confirmed)
 
@@ -314,7 +331,7 @@ time (W `2d62`, R `2d74`; its gate flag `d1858[0x3f]` is 0, and like the rest of
 no prior command). It reaches filter taps, sync tables, the dibit rings, and the code-pointer
 tables in data memory (`task_table d2f3b`, field handler tables `d1658/d15d8`), so you can retune the
 modem, or point a task/handler table entry at code already resident on the chip, live. It **cannot** write code memory (separate
-space). New code goes through §6, or `ram_write_words` (§5) once a routine of ours can call it. The stock MCU API refuses 3F (its length-table entry is 0); a
+space). New code goes through §6. The stock MCU API refuses 3F (its length-table entry is 0); a
 hand-built packet via `sct_boot_write_buf` bypasses that.
 
 **Confirmed on D878UV hardware with 05NJ.** `tools/sct_peek.py` issues exactly this hand-built 3F read over the debug
@@ -352,8 +369,13 @@ RAM/ROM — placing that code still needs §6 or `ram_write_words` (§5); only i
 | 2 | never boot flash, listen on HPI for records (branch at `fa2e` patched to `nop`) | no caller |
 | 3 | boot flash `6:8000` = `alt` (dPMR) | no caller |
 
-- `sct_hw_reset` only idles the bus; the real reset is `sct_init_step(2)`. `sct_boot_load` streams
-  2048 bytes with no per-word handshake, then waits for `17 01` (or `17 00` in var 2).
+- **Hardware reset:** `sct_link_gpio_init`, `sct_hw_reset_begin`, `sct_hw_reset_release`, then the 2048
+  bytes of `sct_boot_load` with no per-word handshake, then the reply `17 01` (or `17 00` in var 2) about 2.2 s later.
+  `sct_link_gpio_init` is needed every time: the release turns the strap PC12 into an input, and without
+  it low while RSTN rises the chip starts in the wrong bus mode. `sct_hw_reset` only idles the bus;
+  `sct_init_step(2)` is the soft restart (PD7), which needs no new stub.
+- **HOBIB is low from reset until the loader runs**, without meaning data. It goes high after the load, then low
+  with the reply. A stock boot that never gets there hangs the MCU in `sct_boot_wait_ack`.
 - **`sct_pc_passthrough` (20001177):** set at power-on by a key combo (code 0xC + PB4 low). Boots
   var 1 and bridges USB↔HPI raw, copying every SCT packet both ways to USB — a stock chip
   tuning/update bridge.
@@ -405,6 +427,103 @@ RAM/ROM — placing that code still needs §6 or `ram_write_words` (§5); only i
 - **Playback (op 1):** same start; `05 1A 02`, `05 18 03 03 00`, `00 2A …`, `00 69 08 00`, `00 3E 08`,
   then `00 01 24 <36 B>`; chip requests the next via CHAN_D. `00 3E` per op:
   0→00 1→08 2→40 3→04 4→20 5→10 6→60 7→0C 8→61 9→0E 10→E0.
+
+### How the MCU keeps its settings: `sct_op_dispatch(group, item, sub, ptr, len)`
+
+Settings are stored in MCU RAM first and sent later: groups 1 and 2 only copy the bytes and set a dirty bit
+(`sct_param_dirty`, `sct_keyparam_dirty`). `sct_param_flush` and `sct_keyparam_flush` send the dirty ones when no operation is
+running (`sct_busy` = 0) and the init steps are done. A group 1 change marks the chip for a stop, reconfigure, restart
+(`sct_reconfigure`); group 2 is sent in place.
+
+Group 0 sends a field at once, 5 and 10 are codec writes, 6 loads the data to transmit, 8 sets the CSBK buffer,
+12 sends CHAN_D.
+
+| Group 1 item | Stored at | Meaning | Field |
+|---|---|---|---|
+| 00 | `2000FA0C` | channel kind: 1 analog, 2 digital only, 3 mixed with analog TX, 4 mixed with digital TX (also used for plain digital) | picks 1A |
+| 01 | `2000FA0D` | vocoder selection | 10, then 1A |
+| 02, 03 | `dmr_cc_tx`, `dmr_cc_rx` | color codes (channel +0x43, +0x20) | 77 (TX) |
+| 04, 06 | `dmr_called_id_bcd`, `2000FA1C` | called ID, BCD and binary | in the LC |
+| 05, 07 | `dmr_own_id_bcd`, `dmr_own_id_be24` | own ID, BCD and binary | in the LC |
+| 08 | `2000FA22` | analog subaudio, receive; always 0 | 26 |
+| 09 | `2000FA2A` | analog subaudio, transmit; always 0 | 26, 3D |
+| 0A | `2000FA32` | basic encryption (16-bit) | 2A |
+| 0B | `2000FA34` | DC offsets and gains for the RF modulation | 39 |
+| 0C | `2000FA45` | test mode (4 and up = FS1 test pattern) | 18, 4C |
+| 0D | `2000FA42` | analog flags: bit 1 = 25 kHz | 3C, 6B |
+| 0E, 0F | `2000FA43`, `2000FA44` | transmit permission, digital and analog; stock leaves both at 0 (always) and checks in the MCU | |
+| 10 | `2000FA40` | modulation gain, separate for VHF and UHF | 2C |
+| 11 | `2000FA51` | dual capacity direct mode (channel +0x21 [3:2]) | 6F bit 5 |
+| 12 | `dmr_data_fmt` | data format | data header |
+| 13 | `dmr_called_kind` | FF private, FE group, 0 wildcard, 1–0x41 receive group entry | in the LC |
+| 14 | `dmr_slot` | slot, 1 or 2 | 6F |
+| 15 | `dmr_repeater_mode` | 1 = through a repeater | 6F |
+| 16 | `2000FA52` | Slot Suit: use either slot (channel +0x21 bit 4, or Digi Monitor) | 6F |
+| 1E | `g_sct_active_key_rec` | active key; encryption runs in the MCU | |
+
+| Group 2 item | Meaning | Field |
+|---|---|---|
+| 00 | squelch and carrier thresholds | 6C |
+| 01, 02, 03 | demodulator, speaker, microphone gain | 1C, 69, 68 |
+| 06 | extra voice headers at the start of a call | 79 |
+| 07 | receive group list: 64 entries, entry 0x41 = the selected contact | checked in the MCU |
+| 08 | number of preamble CSBKs (setting +0x1C) | sent as bursts |
+| 09 | confirmed data | data header |
+| 0A–0F | codec registers | 00 |
+| 12 | 4FSK deviation and offset | 7A |
+| 15, 1F | analog audio levels | 3C |
+| 17 | misc gain | 6B |
+| 21 | text message protocol (`dmr_sms_proto`) | data header |
+
+### `sct_command(op, a, b, c)`
+
+Returns −6 while another operation is running.
+
+| Op | Does |
+|---|---|
+| 0 | change the link state: a = 0 standby, 2 transmit (b = call type), 0x45 reset, 0x46 reconfigure (`sct_link_request`) |
+| 1 | sleep, only from standby |
+| 3 | stop everything |
+| 4 | send the dirty group 2 settings |
+| 5 | end a data session |
+| 6 | open or restore the analog subaudio check |
+| 7 | 1 = open the digital carrier detector fully, 0 = restore |
+| 8 | 0 = clear the busy flag, 1 = restart the chip |
+| 0B | vocoder options (field 02): bit 1 tone detection |
+| 0C | tone through the vocoder (field 08) |
+| 0D, 19 | calibrate the carrier detector: reads field 6C 100 times, sorts, raises the threshold until field 1B reports no carrier; returns the threshold |
+| 0E | test mode |
+| 11 | codec path on/off: a = 0 microphone, 1 speaker |
+| 12 | stop, reconfigure, restart |
+| 13 | stop transmitting |
+| 14 | start or stop voice I/O (record, playback, encryption); operations in "What stock actually sends" |
+| 15 | publish the status record |
+| 16 | two-tone generator (field 1F) |
+| 1C, 1D | CTCSS parameters; audio configuration |
+
+### `sct_query(op, a, b, ptr, len)`
+
+| Op | Returns |
+|---|---|
+| 0 | runs the poll state machine once (`sct_poll_sm`) |
+| 1 | next 60-byte status record; also flushes settings and runs deferred work |
+| 2 | reads chip field a |
+| 3, 4 | group 1 / group 2 setting a |
+| 5 | bit error rate |
+| 6 | one item of the live status: 0 link state, 3 call phase, 4 call type, 6 other party's ID |
+| 7 | received data message |
+| 8, 9 | busy timeout; busy flag and which operation |
+| 0A, 0B, 0D | product string, software version, chip serial number |
+| 0C | CSBK buffer, 10 bytes |
+| 0E | carrier detector levels |
+
+### Dual capacity direct mode is done in the MCU
+
+Without a repeater, two calls can share a frequency only if all radios agree on the slot timing. ETSI TS 102 361-2 solves
+this with a channel timing CSBK (opcode 07): sync age (11 bits), generation (5), leader ID (20), leader's dynamic
+identifier (2). `dcdm_ct_rx` and `dcdm_ct_evaluate` elect the leader, `dcdm_ct_build` and `dcdm_ct_send` pass the timing
+on. The age counts in 500 ms steps and expires at 1200 (10 minutes). IDs are random 20-bit numbers. **A channel with this
+option on transmits by itself** (`dcdm_ct_try_send`, after a random wait), so switch it off for bench tests.
 
 ### Received fields (`sct_rx_field_dispatch`, event mask `200011C0`)
 

@@ -16,7 +16,7 @@ in the bootloader.
 
 | Pin | Direction | Function | Evidence |
 |---|---|---|---|
-| PC3 | out | Power-hold latch, high = held. Raised at the end of `main`; low powers the radio off | HW |
+| PC3 | out | Power-hold latch, high = held. Raised at the end of `main`; low powers the radio off. An MCU reset (watchdog or software) lets go of it too: with the switch on the radio starts again, as after a power cycle, and has lost its clock | HW |
 | PA0 | in, pull-up | Power switch sense, **high = off**. `power_switch_poll` | HW |
 | PA1 | out | Bluetooth / APRS board power, high = on (`bt_power_apply`). With an APRS board it stays on when BT is disabled | code |
 | PC0 | ADC1 ch10 | RX audio, before squelch | HW |
@@ -45,7 +45,7 @@ in the bootloader.
 |---|---|---|---|
 | PD8–PD15 | bidirectional | HPI data | HW |
 | PD2 / PD3 / PD4 | out | HPI chip select / write / read, active low | HW |
-| PD5 | in, pull-up | HPI data ready (HOBIB), active low (`hpi_hobib_low`) | code |
+| PD5 | in, pull-up | HPI data ready (HOBIB), active low (`hpi_hobib_low`). Also low from chip reset until its loader runs | HW |
 | PD7 | out | Soft restart: a 200 µs high pulse makes the running chip boot again and send its boot ack, with no new boot block (`sct_soft_restart_pin_set`, `sct_init_step` 2). Which chip pin it drives is unknown | code |
 | PD1 | out | Wake pulse (`sct_wake_pin_set`). By the datasheet only INT0 wakes the chip from sleep, so this is INT0 | code |
 | PC7 | out | High while the chip sleeps (`sct_sleep_enter` / `sct_wake`) | code |

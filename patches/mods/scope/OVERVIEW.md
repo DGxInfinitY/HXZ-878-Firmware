@@ -1,32 +1,57 @@
-# scope mod — agent notes
-On-radio spectrum waterfall. User guide: `docs/mods.md`, `docs/features.md`. General AT1846S facts (fast retune, front ends, tracking filter, bus semaphore, wedge/reset) are in `docs/rf.md`; this file is what's specific to scanning.
+# scope mod: agent notes
+Signal finder with spectrum, peaks and waterfall. User guide: `docs/features.md`. General AT1846S facts (fast retune, front ends, tracking filter, bus semaphore, wedge/reset): `docs/rf.md`.
 
 ## Structure
-- Own uC/OS task, prio 15, created on first open (`OSTCBPrioTbl[15]` decides, so reset-safe); scans under `at1846_bus_sem`; p12 draws under `lcd_bus_sem`. screen_id 0x22 (the only one a mod may use).
-- Entry = Main Menu `"Scope"` row (chainable hooks on `menu_L1_show`/`menu_L1_enter`/`menu_icon_row` with 16×16 waterfall icon) OR `key_fn_table[55]` ("Predicting", stock nop), re-installed by its hooks (the RAM table is rebuilt at boot). `scope_open()` accepts both standby (`0x00`) and Main Menu (`0x0D`).
-- RAM 2904 B (2832 B state + 72 B menu items) + 1152 B task stack in the boot-RAM slice (high-water 328 B) (`RAM_BOOT`, dead `AppTaskStart` stack; zeroed every boot, so the task is always recreated after a reset). A stock screen takeover runs `chan_apply` (~800 B worst case) on it; check high-water with `hwtest.py`.
-- Waterfall history = WF_ROWS (32) full-width rows (one nibble per column, coarse speeds repeat each measurement), drawn 2 px tall. Fixed layout on purpose: a speed change needs no conversion and causes no visible jump.
-- `gen` bump = new sweep. With `quick` set (open/zoom) it's a new view: history cleared, a QUICK (every 8th column) pass first that adds no row; `zoom()` pre-fills `cur[]` from the old view. Without `quick` it's a speed change: history untouched.
-- Live spectrum: each step widens `sp_lo..sp_hi` and sets `D_COLS`; the renderer is posted every POST_EVERY steps and draws just those columns (`draw_cols`). p12 preempts the scan task, never the reverse, so p12 consumes the range without locking; a torn update loses at most a column until the next full spectrum draw.
-- Exits (P1/Exit/tune/PTT) halt the task between measurements and restore in p10: `sides_reload_freqs` + `chan_apply` + `rf_cmd_post(1)`. A tune from channel mode runs stock `key_pf_vfo_mr` first and never writes a memory channel. A stock screen takeover makes the task restore itself.
+- Own uC/OS task, prio 15, created on first open (`OSTCBPrioTbl[15]` decides, so reset-safe); sweeps under `at1846_bus_sem`; p12 draws under `lcd_bus_sem`. screen_id 0x22 (the only one a mod may use). p12 and p10 preempt the scan task, never the reverse: it re-checks `gen` after every measurement, and p12 consumes the redraw range without locking.
+- Entry = Main Menu row `"Scope"` (with 16×16 waterfall icon, chainable on `menu_L1_show`/`menu_L1_enter`/`menu_icon_row`; accepts `screen_id == 0` or `0x0D`) OR `key_fn_table[55]` ("Predicting", stock nop), re-installed by its hooks (the RAM table is rebuilt at boot).
+- RAM: `struct state`; mod RAM survives resets, so bump MAGIC on any layout change. Offsets the host tools use are pinned by `_Static_assert` and repeated in `mod.py`. Task stack in the boot-RAM slice (high-water 264 of 1152 B; a stock screen takeover runs `chan_apply` on it).
+- The signal list is the core: it holds frequencies, so zoom, range changes and closing don't touch it. A waterfall row stores its own view (`vs`, `vn`, band) and is redrawn to scale; grey = not covered.
+- Exits halt the task between measurements and restore in p10: `sides_reload_freqs` + `chan_apply` + `rf_cmd_post(1)`. A tune from channel mode runs stock `key_pf_vfo_mr` first and never writes a memory channel. A stock screen takeover makes the task restore itself.
 
-- Coverage: the RX filter is 12.5 kHz, so a step wider than that (any view, any speed) rotates through n = ceil(width / 12.5 kHz) slots, one per sweep, with peak hold. n must not be a multiple of the rotation stride 7, or only every 7th slot is ever visited. A carrier 6 kHz off the tuned frequency already reads 6-9 dB low, 12 kHz off it is gone. `coverage_gap` in `mod.py` checks it.
+- `battery_monitor_step` (volume knob, battery check) stops at `screen_id` >= 0x21; a byte patch makes that 0x21 only. Stock popups aren't painted over the scope; the volume one (`popup_id` 1) is shown in the bottom line instead.
+- Text: `lcd_text_centered` draws nothing at all when a line is wider than 160 px, so the test measures every text with the stock font. A line is drawn only when its hash (`shown[]`) changes, over the old one: glyphs are opaque, and blanking first flickers.
 
-## Chip setup on open
-- Load `at1846_profile_analog` + `0x30[13:12]`=0 (a 25 kHz channel or a dual-watch peek's profile skews RSSI), `0x33`=0x44DD, averaging `0x5A[11:10]`=2.
-- The stock `0x5A` value is saved once in `acquire`; `chip_setup` never re-reads it (it would capture the scope's own averaging).
+## Exclusive by design
+- Refuses to open while `ais` receives (`tim6_audio_mode` 6) or `tnc` mode is on (`radio_settings[0x54]` bit 0, only if the mod is in the image: the byte outlives it). Both also save and restore dual watch, and listening changes `rx_freq_a`, which ais reads as leaving its channel: interleaved, dual watch stays off for good. Don't try to make them coexist.
+- PTT is swallowed while open. Stock APRS beacons can still key: `tune`, `read_rssi` and `chip_setup` re-check `rf_tx_active` once they hold the bus (p7 sets it inside its own hold), and the sweep waits while `aprs_tx_on`.
 
-## Scan timing (what works)
-- Retune = `0x29/0x2A` + `0x30` RX bit off/on (`rf_rx_off`/`rf_rx_restart`). Each RX start resets RSSI/AGC fully, so post-restart settle sets the speed.
-- **Analog AGC (`0x33`=0x4493) hunts:** floor reads ~+20 dB high and carriers −15 dB at 5 ms, a second excursion at 8–20 ms, a +15 dB carrier is still ~7 dB low at 27 ms.
-- **`0x33` bit 6 (0x44DD, stock DMR-profile value; 0x44D3/D5 same) stops the hunting:** floor and strong carriers are true (±5 dB) from ~6 ms, a +15 dB carrier from ~13–15 ms. Contrast is unchanged. Any stock profile reload undoes it.
-- Adaptive dwell: read at 7 ms; wait to 15 ms only if the reading is between raw floor+2 and +18 dB (only in-between readings can be a weak carrier still rising). Floor = 30th percentile of the last 40 raw readings (`fl_ring`, reset per view). Mean ~8 ms/measurement.
-- Median of 3 `0x1B` reads (bus glitches read 0xE1/0xFF).
-- **No settle gain from:** other `0x32`/`0x34` bits, the rest of the DMR set, `0x57`, `0x56`, `0x5A[7:0]`, `0x58[13]`, the 25 kHz profile (floor +11–14 dB for >30 ms). A flat page-1 AGC table breaks RSSI by 20–50 dB (RSSI is computed through it). `0x33`=0 kills RSSI; averaging 0 reads a constant floor. Early reads can't filter empty channels (floor high, carriers low: they converge).
+## Measuring
+- Retune = `0x29/0x2A` + `0x30` RX bit off/on; each RX start resets RSSI/AGC, so settling sets the speed.
+- **2.0 ms** needs all of: 12.5 kHz analog profile, then `0x30`=0x7026 (both 25 kHz bits), `0x33`=0x44DD, `0x5A`[11:9]=2. Traps: bit 12 alone is ~3 kHz off centre; 1.5 ms misses weak carriers 5-7 kHz off; 1.0 ms misses weak ones everywhere. Analog AGC (0x4493) hunts for ~30 ms.
+- The filter hears about +-8 kHz, hence 12.5 kHz steps without gaps. Response in `mod.py` `response()`.
+- 2.56 ms per step in practice: 0.31 bus traffic, 0.19 other tasks running when a reading is due, 0.03 the yield. Drawing costs 0.06. The next step settles while this one is processed. Views over 400 steps add ~11% for revisits and rechecks.
+- `0x5A` is saved once in `acquire`; `chip_setup` never re-reads it (it would capture the scope's own averaging). Median of 3 `0x1B` reads (bus glitches read 0xE1/0xFF).
+
+## Finding signals
+- The floor a pass starts from (`fl0`) is taken at step `FL_AT`, not 0: several ranges start on a spur (450.000), which raised it by 1/8 dB every pass until the bottom of the range was blind.
+- The noise floor is a running median (1/8 dB per reading) along the sweep, because it differs by ~10 dB across VHF. A single band-wide floor hides weak signals in one part and invents them in another.
+- Hit = local maximum at least HOT over the floor, confirmed at once by a slower second reading, then centred by comparing the filter's edges at +-7.5 kHz. A good part of single 8-10 dB readings are gone on the recheck, so never list without it.
+- "Heard" counts up only when the signal was found silent (`on` = 0) and `last` is old. `last` alone also ages when nothing looked: long passes, ignored signals.
+- Hot readings also check the synthesizer readback: off frequency = dropped.
 
 ## Trap: stock RF re-entry while scanning
-task_p7 `rf_cmd_apply_lo` (posted by keys/popups/squelch machinery; event-driven) reloads a channel profile over the setup: slow AGC (`0x33` = 0x4495/0x4af/0x4d5 family, never 0x44DD) + channel `0x49`/`0x3A`/`0x32` → every reading jumps +20–30 dB and the floor tracker loses contrast for good.
-Guard: `measure()` reads `0x33` inside the readback bus hold; anything but `AGC_33` = re-entry → re-run `chip_setup()`, drop that measurement, reset the raw floor ring. Never wipe the waterfall (re-entries recur; it would stay short forever).
+task_p7 `rf_cmd_apply_lo` (keys, popups, squelch machinery) reloads a channel profile over the setup and every reading jumps 20-30 dB. `rf_pll_lock_watchdog` (p14, every 100 ms) does it by itself when it looks while the synthesizer settles. Guard: `disturbed()` with each RSSI; then run `chip_setup` again, repeat the step. `0x33` alone is not enough: the stock DMR profiles below 300 MHz hold `AGC_33` too, and the reload leaves the other band's front end on, so a UHF sweep went deaf for good. Never wipe the picture for it: re-entries recur.
+
+## Zooming
+Zooming in drops the levels and rebuilds the peak trace from the listed signals: stretched old columns would stand there as slabs for the 30 s the peaks are held. The waterfall is kept, redrawn to scale.
+
+## Zoomed out
+A column is up to 1.1 MHz wide, so the knob and # take the signal in the cursor's column (`hit_in_col`: on the air first, then the strongest), not the column's own frequency.
+
+## Listening
+- The squelch opens within about +-5 kHz only, and of the 5 kHz channels on 2 m four in five lie 2.5 or 5 kHz beside the 12.5 kHz sweep grid. So # starts at the hit's measured centre, and the knob moves 2.5 kHz per click, stopping at listed signals. A spin is held 250 ms at the first one only (`t0`), then runs past the rest until the knob pauses: a hold at each makes busy bands crawl.
+- Knob clicks only move the synthesizer (`retune`): `chan_apply` closes the audio for 100-150 ms each time, this for about 60.
+- `cur_chan_rec` points at a private copy (in `cur[]`, unused meanwhile) made plain narrow FM, so the real record is never written. Its APRS-receive bit (0x21 bit 5) must be off too: with the channel's APRS mute option `rx_audio_route_update` keeps the speaker shut. The same bit makes `aprs_rx_frame_byte` drop the APRS board's packets (UVII), whose popup would close the scope; while sweeping the closed squelch does (`ana_rx_audio_open`). `rx_freq_a` = `rx_freq_b` = the frequency.
+- Going back to the sweep must run `chan_apply` + `rf_cmd_post(1)`: otherwise the DMR baseband, left in analog, reports a phantom call on a digital channel and the stock call screen (9) closes the scope.
+
+## Squelch while listening
+Stock's narrow noise threshold (`0x48`, opens < 43 at level 3) keeps strong digital signals silent: in the 12.5 kHz filter they read noise 46-53, empty channels 59-61, FM 26-34. `loosen_squelch` uses stock's 25 kHz formula, capped at 56/53.
+
+## Left alone
+`acquire` turns power save off, so after `IDLE_S` without a key, knob or volume turn the scan task closes the scope through `ST_STOP`. An open squelch while listening counts as use.
 
 ## Testing
-`hwtest.py` diffs radio state before/after on hardware (a session without a tune must leave the radio exactly as it was). `regprobe/` = register probe kit for settle-time experiments; measure live and dead channels, weak and strong carriers, against a slow (80 ms) reference.
+- `mod.py` test: emulated chip with carriers, noise and filter response. `D878_SCOPE_SHOTS=dir` saves its screens.
+- `hwtest.py`: radio state before/after a full session (must be identical), stock takeover, stack high-water. `scopeview.py`: drive it over USB, list signals, speed, redraw the screen from RAM. `bursttest.py`: HackRF bursts caught (transmits: owner's go-ahead).
+- Reference: 0.5 s bursts 8 of 8 and 0.2 s 5 of 8 in the 5.9 MHz view. Don't poll the radio hard while timing: the USB task preempts the sweep.
+- `regprobe/`: register probe kit for settle-time experiments; measure live and dead channels, weak and strong carriers, against a slow (80 ms) reference.

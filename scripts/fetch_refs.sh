@@ -14,6 +14,8 @@ O=https://www.opengd77.com/downloads/datasheets/AT1846S
 for f in AT1846S-Datasheet-0.3.pdf AT1846S-ProgrammingGuide-1.4.pdf RDA1846_Programming_manual.pdf \
 	RDA1846S_datasheet_v0.1.pdf RDA1846S_programming_guide_1.2.pdf RDA1846S_register_table_20111008.xls \
 	RDA1846S_SQ_algorithmic_introduction.pdf RDA1846S_SCH_for_customer.pdf; do get "$f" "$O/$f"; done
+# The SCT3258's DSP core. The digchip copy is the complete December 2001 manual.
+get zsp400_manual.pdf               https://datasheet.digchip.com/267/267-00783-0-ZSP400.pdf
 get at1846_registers.md             https://raw.githubusercontent.com/OpenRTX/openrtx.github.io/master/at1846_registers.md
 [ -d anytone-flash-tools ] || git clone -q https://github.com/reald/anytone-flash-tools.git || true
 [ -d uC-OS2 ] || git clone -q https://github.com/weston-embedded/uC-OS2.git || true
@@ -25,6 +27,7 @@ if command -v pdftotext >/dev/null; then
 	t RDA-1846_Programing_Guide.pdf rda1846_guide.txt
 	t SCT3258_datasheet_v2_0.pdf sct3258_datasheet.txt
 	t CT3258_Packet_Interface.pdf sct3258_packet_interface.txt
+	t zsp400_manual.pdf zsp400_manual.txt
 	t BK1080.pdf bk1080_datasheet.txt
 	t ST7735S_v1.1.pdf st7735s_datasheet.txt
 	t AT1846S-ProgrammingGuide-1.4.pdf at1846s_programming_guide.txt

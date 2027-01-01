@@ -11,14 +11,14 @@ Harness for reverse engineering and modifying the AT-D878UV (and UVII) V4.00 fir
 - Run `scripts/selftest.sh` before calling work done.
 
 ## Status
-- ~700/3100 functions named, ~60 RAM globals. Mapped: hardware, RTOS, tasks/timers, RF command path, band limits, menu/UI, PC link, SCT3258 protocol.
+- ~1600/3100 functions named, ~410 RAM globals. Mapped: hardware, RTOS, tasks/timers, RF command path, band limits, menu/UI, PC link, SCT3258 protocol.
 - On hardware: band-unlock r1 (UV + UVII; `docs/patch.md`), debug channel (peek/poke/call/key over USB in normal operation), self-flash, mods `aprs_rx`, `tnc` (digipeats heard back), `scope`, `knobmenu`, `ais` (real ships, HackRF, shore stations; below RTL-SDR sensitivity), `fastscan` (memory + VFO scan; HackRF ground truth vs stock), `scanstay`. `finevol`: gain write confirmed live at one knob position, no listening test yet. `volts`.
 - **Doesn't work:** AM receive (AT1846S is FM-only, no I/Q; SCT3258 I/Q mode needs Sicomm's own RF chip). 100–129.8 MHz and >570 MHz (no VCO divider for them).
 - **Other digital modes** (`docs/sct3258/INTERFACE.md`): the SCT3258 (checked with `V2.01.05NJ`) rejects NXDN/DCR/dPMR mode packets (`17 06`; `tools/sctprobe.py`; an accepted field 0x77 proves nothing, TYPE is ignored there). RX route = MCU demod on PC0 + `VOCODER_IO_SET` 8 + 36-byte `CHAN_D` into its AMBE+2 decoder, as stock recording playback does (`sct_voice_io_start`). No IMBE. 4FSK TX via PB9 untested (needs response to a few tens of Hz). Don't boot loader variants 2/3 (unknown, may write chip flash).
 - **SCT3258 firmware RE** (start at `docs/sct3258/README.md`): the DMR baseband is a ZSP400 "G1" DSP holding the **whole DMR modem** and AMBE+2 (symbols, sync, slots, all FEC/CRC); the MCU does L3 only. `scripts/sct bootstrap|start`, then `scripts/sct PROG TOOL…` runs the shared tools on it (:8083); all of it describes `V2.01.07BA`, differences from 05NJ (PCM over FID 00, encrypted-voice signalling, no codec register reads…) in `docs/sct3258/VERSIONS.md`; SLEIGH module `ghidra_zsp/`, annotations `annotations/sct3258/<prog>/`.
-- **SCT3258 custom code / P25** (`docs/sct3258/README.md` "Getting new DSP code onto the chip", "Memory budget"; `INTERFACE.md` §6–7): the MCU can peek/poke the chip's *data* memory live (FID 3F, `tools/sct_peek.py`) and call resident routines through field-handler tables (both confirmed on D878UV hardware with 05NJ), so filters can be retuned without flashing. New DSP code has never been run; no IMBE on the chip.
+- **SCT3258 custom code / P25** (`docs/sct3258/README.md` "Getting new DSP code onto the chip", "Memory budget"; `INTERFACE.md` §6–7): the MCU can peek/poke the chip's *data* memory live (FID 3F, `tools/sct_peek.py`) and call resident routines through field-handler tables (both confirmed on D878UV hardware with 05NJ), so filters can be retuned without flashing. Our own DSP code runs from RAM next to the stock app (`tools/sct_run.py`, 07BA); no IMBE on the chip.
 - Next ideas: DMR data sniffer (copy `DIGC_DATA_FRAME` bursts to a RAM ring); flat discriminator audio (AT1846S reg 0x58 bypasses); emulator for UI patch testing.
-- Unknowns: RF cmd codes 4/5/6/8–0x0C/0x10/0x11/0x14–0x16; ops behind `sct_query`/`sct_command`; full codeplug layout (partial: `docs/ref/anytone-flash-tools`); USB device lib names; AT1846S 280–400 MHz; where the menu highlight is held.
+- Unknowns: full codeplug layout (partial: `docs/ref/anytone-flash-tools`); USB device lib names; AT1846S 280–400 MHz; where the menu highlight is held.
 - UVII: same codebase; builds/flashes/debugs from the UV annotations via `patches/model.py` (section below). Not in Ghidra; untested on UVII hardware beyond band-unlock r1.
 
 ## Quick start
@@ -26,7 +26,7 @@ Harness for reverse engineering and modifying the AT-D878UV (and UVII) V4.00 fir
 2. `scripts/ghidractl start|stop|status` → harness API :8081 (endpoints in `scripts/ghidra_serve.py`); optional GhidraMCP :8080.
 3. Ghidra scripts need the project unlocked: `ghidractl stop` → `analyzeHeadless work/ghidra d878 -process D878UV_V4.00.bin -noanalysis -scriptPath ghidra_scripts -postScript X.java` → `ghidractl start`.
 4. **Mapping loop (live, no restart):** `tools/trace.py X` (callers, callees, globals + decompiles) → `tools/xrefs.py [-w|-r|-c] X…` → name it (`ren.py` / `glob.py`, see Rules). Targets accept names or addresses. Fastest role guess: `fnprofile.py depth addr`. Other tools: `dec.py`/`decr.py` decompile, `disas.py`, `ramref.py` users of a global/field, `callsweep.py` calls with constant args, `sctfields.py`, `raminit.py` startup RAM image, `menumap.py`/`menuxref.py`, `dump.py`/`showrange.py` grep-able cache in `work/cache/`.
-5. Radio: `tools/flash.py` (only flashing tool), `tools/radio.py` (dump, peek/poke/call, key, screen, mods), `scope.py`, `txaudio.py`, `kiss.py`.
+5. Radio: `tools/flash.py` (only flashing tool), `tools/radio.py` (dump, peek/poke/call, key, screen, mods), `scope.py`, `txaudio.py`, `kiss.py`. Tests that may hang the MCU: `tools/watchdog.py` (`Guarded` in place of `Radio`; the radio then power cycles itself, clock set afterwards).
 
 ## Layout
 - `tools/README.md` = what each tool does (update it when adding or removing one).
@@ -95,7 +95,7 @@ Harness for reverse engineering and modifying the AT-D878UV (and UVII) V4.00 fir
 | 12 | `task_p12_display` | `ui_render`, woken by `app_event_post` |
 | 14 | `task_p14_housekeeping` | 10 ms: `keypad_scan`, ~25 jobs incl. `aprs_rx_frame_process` |
 
-## RF path (AT1846S; full reference `docs/rf.md`: read it before tuning or touching the chip)
+## RF path (AT1846S; `docs/rf.md`: read it before tuning; registers and chip configuration: `docs/at1846s.md`)
 - RX: AT1846S FM-demods → codec → SCT3258, which never sees RF/IF. PLL locks at 129.85–~180, ~195–280, ~400–570 MHz only.
 - **Bus lock:** host access to the chip must hold `at1846_bus_sem` (`tools/aiscap.py` `Cap.bus()`); never call `chan_apply`/`rf_cmd_post` while holding it. Unlocked access can corrupt the AGC table until a chip reset.
 - **Never write back a register snapshot**; reading 0x70/0x78/0x7B wedges RX, touching 0x10/0x14/0x27 wedges the synth. Restore only what you changed, then a stock retune. Reset recipe without a power cycle: `docs/rf.md`.
@@ -126,7 +126,7 @@ Harness for reverse engineering and modifying the AT-D878UV (and UVII) V4.00 fir
 
 ## Mods (`docs/mods.md`; per-mod `patches/mods/<name>/OVERVIEW.md`)
 - Baseline = band-unlock r1 + debug channel. Everything else is a mod: `mod.py` (NAME, VERSION, RAM, SOURCES, HOOKS, `test()`, optional `prebuild`) + one C file; `patches/modbuild.py [--model uvii] [--hw-aprs] A B…` → `out/D878UV_V4.00_base+A+B/` (non-default APRS-board choice adds `_hwaprs`/`_swaprs` to the stem). **Always include `selfflash`.** `DEFAULT_MODS` (`snake`, an easter egg: keep it out of README and `docs/`) go into every image unless `--no-snake`, which adds `_nosnake` to the stem; the directory name lists only the mods you named.
-- Mod area: header `D878MODS` at 0x080E7800, code from 0x080E7C00; RAM slices from the image's initial SP (UV 0x20015720, ~10 KB total; UVII 0x20015858; `tnc`+`ais`+`scope`+`fastscan` leave ~1.3 KB). Boot-RAM slices (`RAM_BOOT`, 1632 B pool, zeroed every boot, use only after boot: scope's 1152 B task stack + fastscan's 312 B cache + snake's 112 B: 56 B left); the header stores only their length in the entry's spare u16 and readers derive addresses in table order, so header format 1 and old tools still work. Host tools find mod RAM via `radio.py mods` / `mods.map`, never hard-coded.
+- Mod area: header `D878MODS` at 0x080E7800, code from 0x080E7C00; RAM slices from the image's initial SP (UV 0x20015720, ~10 KB total; UVII 0x20015858; `tnc`+`ais`+`scope`+`fastscan` leave ~1.2 KB). Boot-RAM slices (`RAM_BOOT`, 1632 B pool, zeroed every boot, use only after boot: scope's 1152 B task stack + fastscan's 312 B cache + snake's 112 B: 56 B left); the header stores only their length in the entry's spare u16 and readers derive addresses in table order, so header format 1 and old tools still work. Host tools find mod RAM via `radio.py mods` / `mods.map`, never hard-coded.
 - Toolchain: clang 14 `thumbv7em-none-eabi` soft-float `-Os`, one object linked by `elflink.py` (no writable sections). Firmware symbols resolve from `annotations/` via `fw.h`: **naming in Ghidra is what makes a function usable from a mod.**
 - Hooks: keystone asm, exactly len(orig) bytes, must match stock and not overlap baseline/other mods. Same site = either/or unless chainable (`next` + `stock`; the site branches to the last mod on the command line). `snake` is in every build, so new hooks on its sites (p10 key and PTT calls, p12 `ui_render`) must chain.
 - `test()` runs under unicorn (`modemu.py`). Emulation counts instructions, not flash wait states: time hot paths on hardware.

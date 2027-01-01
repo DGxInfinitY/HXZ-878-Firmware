@@ -62,11 +62,11 @@ build "mods: baseline + capture" 84edf634835ba1380fcc2cc874fd10153c130768615358e
 	"$ROOT/out/D878UV_V4.00_nosnake_base+capture/D878UV_V4.00_nosnake_base+capture.bin" "$PY" "$ROOT/patches/modbuild.py" --no-snake capture
 build "mods: baseline + aprs_rx" 1685f066c751b5d8bf9ee0e9c59a85890726560cb10944901d2b9d9f43a70aa6 \
 	"$ROOT/out/D878UV_V4.00_nosnake_base+aprs_rx/D878UV_V4.00_nosnake_base+aprs_rx.bin" "$PY" "$ROOT/patches/modbuild.py" --no-snake aprs_rx
-build "mods: baseline + aprs_rx + scope" 39fc166a8d931eab2f9b11706205e0fac092ed3e3a8fc0983d966867499a0dd8 \
+build "mods: baseline + aprs_rx + scope" 447926a4733165f8e0f36062eecdb25fb7216a0b334250b2c49e279ea066af07 \
 	"$ROOT/out/D878UV_V4.00_nosnake_base+aprs_rx+scope/D878UV_V4.00_nosnake_base+aprs_rx+scope.bin" "$PY" "$ROOT/patches/modbuild.py" --no-snake aprs_rx scope
-build "mods: baseline + ais" 182fb27e6dc1d4c4052cdf49e95abc4c6ebc232706626738c40f7add9b31f745 \
+build "mods: baseline + ais" 14a03c718c26cdd924858b4acd3939d7eaa7c7797b98947af04511664d508dfa \
 	"$ROOT/out/D878UV_V4.00_nosnake_base+ais/D878UV_V4.00_nosnake_base+ais.bin" "$PY" "$ROOT/patches/modbuild.py" --no-snake ais
-build "mods: baseline + tnc + ais + scope (chained hooks)" 10faaad8374ad8dc27dd3c6f823c800cc2d45567dc9dec318c38bc9c1ae3065d \
+build "mods: baseline + tnc + ais + scope (chained hooks)" 7dd1b2876007715aa9d032fc7c8c889f0988e0fe02d4ee1cf0cdbc207f3d7c49 \
 	"$ROOT/out/D878UV_V4.00_nosnake_base+tnc+ais+scope/D878UV_V4.00_nosnake_base+tnc+ais+scope.bin" "$PY" "$ROOT/patches/modbuild.py" --no-snake tnc ais scope
 for model in $MODELS; do
 	check "mods $model: tnc ais scope knobmenu fastscan scanstay selfflash (each test emulated on the $model image)" \
@@ -106,6 +106,9 @@ echo "SCT3258 baseband (optional: update image from scripts/get_firmware.py --do
 SCT_HEX=${D878_SCT_HEX:-$("$PY" -c "import sys; sys.path.insert(0, '$ROOT/tools'); import hcfg; print(hcfg.sct_fw_path())")}
 if [ -f "$SCT_HEX" ]; then
 	check "image decrypts; ciphers match the vendor's own code (emulated)" "$PY" "$ROOT/tools/sct_fwunpack.py" selftest "$SCT_HEX"
+	check "zsp400asm.py: known words, CRC-16 in the emulator, firmware reassembled" "$PY" "$ROOT/tools/zsp400asm.py" selftest
+	check "zsp400emu.py: firmware routines with known answers, the manual's examples" "$PY" "$ROOT/tools/zsp400_test.py" "$SCT_HEX"
+	check "sct_run.py: boot the baseband with our code, in the emulator" "$PY" "$ROOT/tools/sct_run.py" rehearse
 else
 	flush; echo "  skip  (no SCT3258 update image; only needed to reverse engineer the baseband)"
 fi

@@ -17,3 +17,4 @@
 0808fe34 PRE UNSURE: handles SLOT_FOUND events with bit 7 clear: sets sct_data_frame_state / sct_data_session_state from the slot bits. When the chip reports these is not known.
 0800b85c PRE UNSURE: 5-tone Function Option 0 ('squelch off' in the CPS). Only the decode response (beep / respond) is visible here.
 20000ed0 PRE UNSURE: nonzero while a BT-board recording entry seems to be open; FUN_08071cda clears it.
+08032c8c PRE Menu > APRS detail pages: Ana APRS SMS/Info (menu_aprs_vis_to_id 2/3), else Digi APRS Info. arg = first text line's y. Page = list_cursor, layout by record kind (aprs_info_view_idx+0x13): 0 position, 2 message, 3 third-party, 4 status, 5 weather, 6 NMEA, 7 undefined

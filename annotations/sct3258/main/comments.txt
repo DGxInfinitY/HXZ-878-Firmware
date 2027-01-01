@@ -6,14 +6,14 @@
 127e PRE 480 samples with a delay line and gain d32a5 (FID 39 / 0800 default) into the d08f0/d0cb0 output buffers. Which codec output this is has not been checked.
 1490 PRE slicer: >2000h 01, >0 00, >-2000h 10, else 11
 1ef2 PRE cooperative scheduler: lowest set bit first; a task returning 0 is done, nonzero stays pending
-1f5c PRE Called only by chip_lowpwr_set: writes r0 to control register %c23, then loads a loop count of 127. Which clock or power setting that is has not been checked.
+1f5c PRE Called only by chip_lowpwr_set: writes r0 to %timer0, then loads a loop count of 127. Which clock or power setting that is has not been checked.
 20ea PRE Loads the overlay for type r4 and starts its decoder; returns 0 = OK, 1 = not loaded.
 213a PRE Loads the overlay for type r4 and starts its encoder; returns 0 = OK, 1 = not loaded.
 2520 PRE Boot licence check. Builds chip_id from the plaintext flash bytes (chip_id_flash), then decrypts the flash licence blob (license_blob_enc) through fb9c and unpacks the feature word (license_word), a signed copy of the ID (license_id_signed), the customer id and two licence numbers. Replaces the chip name and hardware version strings (d3081, d306d; FIDs 30 and 31) only when license_id_signed == chip_id and both license_valid flags are set.
 25fa PRE license_check wrapper: runs license_read_flash + license_decrypt, returns license_word bit 6 (the master activated flag; stored in chip_activated).
 26ba PRE Every 16th frame overwrites one bit of the 9-byte voice frame with the next bit of chip_id ^ C6B8E294h (bit 3 of byte 0 for type 1, bit 0 of byte 6 for the others).
 26f6 PRE Looks for our own voice ID pattern at any of 16 frame phases. Once found, and 1500 frames (30 s) after the decoder started, bytes 1 and 2 of every frame are inverted before decoding. Frames from another chip_id pass unchanged. Skipped while d3284 is set (transmitting).
-2a4e PRE r4 dst, r5 src, r6 even word count, stack flag: 0 = code memory (sets %c15 bit 4 around the stores), else data
+2a4e PRE r4 dst, r5 src, r6 even word count, stack flag: 0 = code memory (sets %smode bit 4 around the stores), else data
 2aee PRE VOCODER_SEL. The high 16 bits of license_word are a per-type permission bitmap: type 1 needs bit 26, type 3 a byte at bits 24-31, and AMBE+2 (the usual DMR voice) needs bits 23 and 28 (0x10800000); a type whose bit is clear returns error 0D. See also fid79 (bit 12 = IQ-RX). When coder_overlay_pending is set it first loads the dmr_block_coder overlay.
 2d62 PRE FID 3F write: packet = addr16, value16; stores to any data address, no range check
 33c8 PRE First sync of a call: turns modem_sync_state into the slot flags (1,3 = BS; 2,4 = MS; 5,7 / 6,8 = TDMA direct slot 1 / 2; 9 = RC).
@@ -86,3 +86,4 @@ f380 PRE No caller found in main. Returns the next MSK bit as +1 / -1, 0 when id
 f800 PRE Overlay at flash 5:1000 (requested as type 11, its trailer says 17). r4 = 1 encodes (dmr_vbptc_encode), 0 decodes (hamming_product_decode). Reached from main through dmr_block_coder_stub, so embedded LC, short LC and reverse channel need this overlay loaded.
 f8d4 PRE (src, dst, kind) kind 1 = embedded LC 8x16 with 5-bit checksum, 2 = RC 2x16, 3 = short LC 4x17.
 2c1e PRE WORK_MODE: mode, loops, debug. Debug 0, 8, 9 and 15 leave the voice path on, all others set voice_path_off, so debug 10 (silence) never reaches the encoder.
+7724 PRE The decompiler hides the ring wrap: r14 is circular over %cb0_beg..%cb0_end (1ef4..217e, end exclusive) while %smode bit 3 is set. %imask bits 12/13 mask the TX interrupts.

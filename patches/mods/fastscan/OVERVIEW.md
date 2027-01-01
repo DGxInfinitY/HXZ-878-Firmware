@@ -72,6 +72,10 @@ boot RAM (frequency cache, `struct cache`: zeroed every boot, so entries are cha
   poll it (`poll_keys` between probes), or short key taps are lost. It posts released keys and waits for p10,
   so a `scan_stop` can run inside our loop: every loop re-checks `may_probe*()` after polling, and the VFO hook
   then leaves the record alone (stock `scan_stop` already saved it).
+- **`vfo_step` also runs on p10** (`scan_start`'s first step on the Scan key, direction keys), while p14 sits in
+  `key_post_wait`. Calling `keypad_scan` there re-posts the key and p10 waits for itself: UI dead until a power
+  cycle. `may_probe_vfo` therefore requires `OSPrioCur` = 14; p10 steps are stock's. Keys injected with
+  `radio.py key` don't touch the key matrix, so `vfotest.py` can't show this: press the real key.
 - Host polling the debug channel flat out (~1400 peeks/s) starves p14: sample ≥ 0.05 s apart.
 
 ## Testing

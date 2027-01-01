@@ -4,7 +4,7 @@ All the mods below work together. Build the ones you want, always with `selfflas
 (e.g. `patches/modbuild.py tnc ais scope knobmenu fastscan scanstay selfflash`), and flash with
 `tools/flash.py out/<build>`. `tnc` already contains `aprs_rx`, so pick one of those two.
 
-## Waterfall scope
+## Signal scope
 
 Flash an image with the `scope` mod (`patches/modbuild.py scope selfflash`). You can open it directly
 from the **Main Menu → Scope** row (with its own spectrum/waterfall icon) — no hot button required —
@@ -14,15 +14,53 @@ Menu → Settings → Radio Set → Key Func → pick any PF1/PF2/PF3/P1/P2, sho
 Stock firmware hides it from the key lists; the mod puts it back, second from the bottom (just above Sq Level),
 for short and long presses alike. Do this on the radio itself: the CPS key list stops at CDT Scan and doesn't offer it.
 
-From the standby screen press that key. You get a waterfall of whichever band you're on (VHF, the 220 band or UHF).
-- Knob moves the cursor; spin it faster to move faster (up to 8 columns per click), slow down for single steps
-- Up/Down change the waterfall speed (x1 full resolution .. x8 coarse but fast), shown bottom right. The waterfall keeps the 32 newest rows, drawn double height, always at full width: changing speed doesn't disturb it (old rows stay as they were, new rows come at the new speed's resolution); zooming starts a fresh one
-- The spectrum updates as the scan moves along, and a new view (opening, zooming) first gets a quick outline of every 8th column (about 0.2 s), then fills in. When a column is wider than one 12.5 kHz channel, each sweep checks a different part of it and holds peaks, so signals take a few sweeps to show up and fade out gradually: covering everything takes about 35 s on full VHF, over 2 minutes on full UHF, and one or two sweeps at the closest zoom at x1. Zooming shows the old picture stretched to the new view straight away, blocky until the scan reaches it.
-- P2 zooms in 8x around the cursor. At the closest zoom, P2 again tunes the VFO there and drops you out. If you were in channel mode it switches you to VFO first.
-- P1 zooms out, and exits from the full band. Exit also exits.
-- PTT kicks you out of the scope and transmits as normal on your usual frequency.
+From the standby screen press that key. The scope sweeps a frequency range over and over, marks every signal it
+hears and keeps them in a list, so you find the ones that only pop up now and then too.
 
-Leave without tuning and the radio is exactly as you left it. A row takes about 0.7 s at the default x2 speed and about 1.4 s at x1 full resolution (estimated: ~9 ms per measurement on average, about 2.3x faster than before). While open, the scope switches the chip's AGC to its fast DMR setting and reads each channel early, waiting longer only when a reading might be a weak signal still rising; weak signals now read about 8 dB more accurately than before. This receiver can only measure one 25 kHz channel at a time, so it's never going to be an SDR. `patches/mods/scope/regprobe/` is the kit that found the AGC setting; re-run it on another radio if the scope looks off there.
+**The screen**, top to bottom: the range; a mark over each signal (green = on the air, orange = gone quiet); live
+levels with a yellow peak line that stays for at least 30 seconds; a frequency scale; the waterfall, newest on top;
+the frequency under the cursor (a magenta line in a strip of smoked glass), its level above the noise (`--` = nothing there) and how often that signal came up. Dark grey in the waterfall means
+"wasn't looking there then".
+
+| Key | Scanning | Listening |
+|---|---|---|
+| Knob | move the cursor, faster if you spin it; lands on the signal in that column | 2.5 kHz up/down, faster if you spin it; stops at signals it has heard (keep spinning to go past) |
+| Menu | jump to the next signal; hold = forget all signals | next signal |
+| # | listen to the signal under the cursor | back to scanning |
+| * | signal list, on the air and most recent first | |
+| 0 | ignore this signal, or stop ignoring it | |
+| Up / Down | change the range | other signal |
+| P2 | zoom in, 1 MHz at the closest | put it in the VFO and leave |
+| P1 | zoom out | back to scanning |
+| Exit | leave | back to scanning |
+
+It opens on the narrowest range that holds your frequency:
+
+| Range | MHz | One pass |
+|---|---|---|
+| VHF | 131-178 | 11 s |
+| 2M | 144-148 | 0.8 s |
+| PS-V (public safety) | 150-162 | about 3 s |
+| WX | 162-163 | 0.2 s |
+| 220 | 200-286 | about 20 s |
+| 1.25M | 222-225 | 0.6 s |
+| UHF | 393-572 | about 40 s |
+| 70CM | 420-450 | about 7 s |
+| PS-U (public safety) | 450-470 | about 5 s |
+
+- **To catch short transmissions, use a small range or zoom in.** With a pass of 1.3 s, all test transmissions of half a
+  second were caught, and about half of those of 0.2 s. A signal heard lately is also looked at in between.
+- Zooming keeps the signals, the peaks and the waterfall.
+- Listening is plain narrow FM without tones, so not digital. The sweep stands still meanwhile.
+- Left alone for 10 minutes it closes, because the radio can't save power while it is open. It stays open while you
+  listen to something. The signals it heard are kept.
+- **PTT does nothing in the scope.** Leave first, or press P2 while listening to take the frequency to the VFO.
+- **It won't open while AIS is receiving or TNC mode is on** ("AIS is on: no scope"): change the channel or switch TNC
+  off first. APRS isn't received while the scope is open.
+- The list holds 40 signals until you switch the radio off; when full, the one silent longest goes. Some entries are
+  the radio hearing itself: steady weak carriers on round frequencies such as 150.0 MHz. Ignore those with 0.
+
+Leave without tuning and the radio is exactly as you left it. It measures one 12.5 kHz step at a time, so it's never going to be an SDR.
 
 ## Knob scrolls menus
 

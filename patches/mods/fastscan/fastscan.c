@@ -38,6 +38,7 @@
                                     the floor), so there is no register to derive it from. */
 #define BUDGET_MS  200           /* probing per stock step at most (pokeable: cfg.budget_ms) */
 #define F_VFO      1             /* flags: speed up the VFO scan as well */
+#define PRIO_P14   14            /* task_p14_housekeeping: scan_tick, keypad_scan */
 #define SEL_SLOT   0x32          /* scan_idx of the selected (non-list) channel */
 #define DISP_MS    100           /* while probing, show the probed channel this often (name mode: a NAND
                                     read each, ~9 ms): the display walks through the list, ~10 channels/s */
@@ -114,12 +115,15 @@ static int may_probe(void)                       /* memory scan */
     return S->enabled && scan_mode == 2 && !rf_tx_active;
 }
 
-/* VFO scan. vfo_zone_reload[side]: vfo_step reloads that side's zone channel after writing the
- * frequency, so the probed frequency would never be used: left to stock. */
+/* VFO scan, on p14 only: vfo_step also runs on p10 (scan_start's first step, direction keys) while p14 waits
+ * in key_post_wait for that key to be handled. poll_keys there would post the key again and p10 would wait for
+ * itself: UI locked up until a power cycle. Those steps are left to stock.
+ * vfo_zone_reload[side]: vfo_step reloads that side's zone channel after writing the frequency, so the
+ * probed frequency would never be used: left to stock. */
 static int may_probe_vfo(void)
 {
     const volatile uint8_t *zone_reload = vfo_zone_reload;
-    return S->enabled && (S->flags & F_VFO) && scan_mode == 1 && !rf_tx_active
+    return OSPrioCur == PRIO_P14 && S->enabled && (S->flags & F_VFO) && scan_mode == 1 && !rf_tx_active
         && !zone_reload[radio_settings[0x2C] ? 1 : 0];
 }
 
@@ -355,7 +359,8 @@ static uint32_t session_begin(void)
 /* The keypad is polled by task_p14's own loop, which waits while we probe inside scan_tick: poll it
  * between probes, or a short key press (Scan to stop it) falls inside a probe run and is never seen.
  * keypad_scan hands released keys to p10 and waits until they are handled, so a stop runs right here;
- * callers check may_probe*() afterwards. No bus semaphore or scheduler lock may be held. */
+ * callers check may_probe*() afterwards. Only from p14: on p10 that wait never ends. No bus semaphore or
+ * scheduler lock may be held. */
 static void poll_keys(void)
 {
     keypad_scan();

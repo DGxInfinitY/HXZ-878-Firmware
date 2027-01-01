@@ -107,11 +107,13 @@ struct sat_state {
     double   obs_lat, obs_lon, obs_alt;
     struct sat_list_item list[SAT_LIST_MAX];
     struct sat_rf_meta cur_rec;
-    struct sgp4_ctx cur_ctx;
+    union {
+        struct sgp4_ctx cur_ctx;           /* only used while ACT_TRACK */
+        const char *items[NROWS];          /* only used in Main Menu (ACT_OFF) */
+    };
     struct sat_pass cur_pass;
     struct sat_look cur_look;
     uint8_t  saved_rec[16];                /* only cur_chan_rec[0..15] is ever modified */
-    const char *items[NROWS];
 };
 #define S ((struct sat_state *)MOD_RAM)
 _Static_assert(sizeof(struct sat_state) <= MOD_RAM_SIZE, "struct sat_state doesn't fit MOD_RAM");
