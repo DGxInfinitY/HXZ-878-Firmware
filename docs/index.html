@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>HXZ 878 Firmware — Client-Side Web Patcher</title>
+<style>
+  :root {
+    --bg: #090f1a;
+    --card: #111c30;
+    --card2: #0d1626;
+    --border: #1e3354;
+    --accent: #38bdf8;
+    --green: #4ade80;
+    --amber: #facc15;
+    --red: #f87171;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: radial-gradient(circle at top, #132340 0%, var(--bg) 55%);
+    color: var(--text);
+    line-height: 1.5;
+    min-height: 100vh;
+  }
+  .wrap { max-width: 820px; margin: 0 auto; padding: 28px 18px 60px; }
+  header { text-align: center; margin-bottom: 24px; }
+  h1 { margin: 0; font-size: 2rem; color: var(--accent); letter-spacing: -0.02em; }
+  .sub { color: var(--muted); margin-top: 6px; font-size: 0.98rem; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+    margin-bottom: 18px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+  }
+  .dropzone {
+    border: 2px dashed #2e507e;
+    border-radius: 12px;
+    padding: 34px 18px;
+    text-align: center;
+    background: var(--card2);
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .dropzone.drag { border-color: var(--accent); background: #142744; }
+  .dropzone strong { display: block; font-size: 1.12rem; color: #fff; margin-bottom: 6px; }
+  .dropzone span { color: var(--muted); font-size: 0.9rem; }
+  input[type=file] { display: none; }
+  .btn {
+    display: inline-block;
+    background: var(--accent);
+    color: #061322;
+    font-weight: 700;
+    border: 0;
+    border-radius: 8px;
+    padding: 10px 18px;
+    font-size: 0.95rem;
+    cursor: pointer;
+    text-decoration: none;
+    margin-top: 12px;
+  }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn.secondary {
+    background: #1e3354;
+    color: var(--text);
+    font-weight: 600;
+  }
+  .status {
+    margin-top: 14px;
+    padding: 12px 14px;
+    border-radius: 9px;
+    background: #08101e;
+    border: 1px solid var(--border);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.85rem;
+    white-space: pre-wrap;
+    display: none;
+  }
+  .status.ok { border-color: #166534; color: var(--green); }
+  .status.err { border-color: #7f1d1d; color: var(--red); }
+  .status.info { border-color: #1e3a5f; color: var(--accent); }
+  h2 { margin: 0 0 10px; font-size: 1.15rem; color: #fff; }
+  ul { margin: 6px 0 0; padding-left: 20px; }
+  li { margin-bottom: 6px; color: #cbd5e1; }
+  code {
+    background: #091220;
+    padding: 2px 6px;
+    border-radius: 4px;
+    color: #7dd3fc;
+    font-size: 0.88em;
+  }
+  .links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+  footer { text-align: center; color: var(--muted); font-size: 0.82rem; margin-top: 22px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>HXZ 878 Firmware Patcher</h1>
+    <div class="sub">
+      100% client-side patcher for AnyTone <strong>AT-D878UVII Plus</strong> &amp; <strong>AT-D878UV</strong> V4.00.<br/>
+      Your stock <code>.CDD</code> never leaves your device — no Python or compiler needed.
+    </div>
+  </header>
+
+  <div class="card">
+    <h2>1. Select Official Stock V4.00 Firmware (<code>.CDD</code>)</h2>
+    <div id="dropzone" class="dropzone" tabindex="0">
+      <strong>Drop <code>D878UVII_V4.00_20250725.CDD</code> or <code>D878UV_V4.00_20250725.CDD</code> here</strong>
+      <span>or click to choose the file from your computer / phone</span>
+      <div><button type="button" class="btn" id="pickBtn">Choose Stock .CDD</button></div>
+      <input type="file" id="fileInput" accept=".CDD,.cdd,.bin" />
+    </div>
+    <div id="status" class="status"></div>
+    <div id="dlRow" style="display:none; margin-top:12px;">
+      <button type="button" class="btn" id="dlZipBtn">Download Ready-to-Flash ZIP (.CDD + .CDI + .spi)</button>
+      <button type="button" class="btn secondary" id="dlCddBtn">Download .CDD Only</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2. Included HXZ 878 Firmware Mods (v1.3)</h2>
+    <ul>
+      <li><strong>Wireless BLE KISS TNC (<code>tnc v2</code>):</strong> 1200-baud AX.25 KISS TNC over USB and stock Bluetooth BLE (<code>0xFFE1</code>) — zero BT-chip reflashing, works with <strong>AnyTone KISS Bridge</strong> on Android (APRS++, APRSdroid, WoAD) and <code>tools/bt_kiss.py</code> on Linux.</li>
+      <li><strong>On-Device Satellite Tracker (<code>sat v1</code>):</strong> Vallado SGP4 pass predictor, live GPS observer lock, polar sky radar, and Doppler RX/TX tuning. Update TLEs via <code>tools/sat_update.py</code>.</li>
+      <li><strong>Main Menu Launchers:</strong> One-click Main Menu entries &amp; icons for <strong>TNC Mode</strong>, <strong>AIS</strong>, <strong>Scope</strong>, and <strong>Satellite</strong>.</li>
+      <li><strong>Battery Display Toggle (<code>volts v2</code>):</strong> Switch between exact voltage and stock bars in <em>Menu → Settings → Radio Set → Display Func</em>.</li>
+      <li><strong>Core Kitchen Mods:</strong> Band unlock r1, debug channel v2, <code>ais v2</code>, <code>scope v2</code>, <code>knobmenu</code>, <code>fastscan</code>, <code>scanstay</code>, <code>finevol</code>, <code>dmrmodem</code>, and buttonless <code>selfflash</code>.</li>
+    </ul>
+    <div class="links">
+      <a class="btn" href="https://github.com/DGxInfinitY/HXZ-878-Firmware/releases/latest">Download AnyTone KISS Bridge APK</a>
+      <a class="btn secondary" href="https://github.com/DGxInfinitY/HXZ-878-Firmware/blob/main/android/anytone_kiss_bridge/README.md">Android Bridge Guide</a>
+      <a class="btn secondary" href="https://github.com/DGxInfinitY/HXZ-878-Firmware/blob/main/docs/features.md">Feature Guide</a>
+      <a class="btn secondary" href="https://github.com/DGxInfinitY/HXZ-878-Firmware">GitHub Repo</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>3. Flashing Tips</h2>
+    <ul>
+      <li><strong>Back up your radio first</strong> (codeplug via CPS/qdmr, and NAND backup via <code>tools/radio.py dump</code>).</li>
+      <li><strong>Windows:</strong> unzip the downloaded package and flash the <code>.CDD/.CDI/.spi</code> trio with AnyTone CPS Firmware Update (power on holding <strong>PTT + PF3</strong>).</li>
+      <li><strong>Linux:</strong> run <code>.venv/bin/python tools/flash.py &lt;unzipped_dir&gt;</code> (uses bootloader first time, then buttonless self-flash for future updates).</li>
+    </ul>
+  </div>
+
+  <footer>
+    HXZ 878 Firmware hosts only ~36 KB sparse binary delta patches containing original mod code (zero vendor firmware bytes).
+  </footer>
+</div>
+
+<script>
+const PATCHES = [
+  {
+    model: "D878UVII Plus (V4.00)",
+    tag: "D878UV2",
+    stem: "D878UVII_V4.00_20250725",
+    zipName: "HXZ_D878UVII_V4.00_v1.3.zip",
+    stockLen: 931392,
+    stockSha: "8f840cfcfc1b21f5e74f63274616fd0d41379497b1e39f1e98bb1d8d4a7c07e3",
+    url: "./patches/HXZ_D878UVII_V4.00_v1.3.hxzp"
+  },
+  {
+    model: "D878UV (V4.00)",
+    tag: "D878UV",
+    stem: "D878UV_V4.00_20250725",
+    zipName: "HXZ_D878UV_V4.00_v1.3.zip",
+    stockLen: 931328,
+    stockSha: "aae150dc3ff767b54a8364a8467367d22a1b43b8d9a2232c191a10461b5cf6d5",
+    url: "./patches/HXZ_D878UV_V4.00_v1.3.hxzp"
+  }
+];
+
+const dropzone = document.getElementById("dropzone");
+const fileInput = document.getElementById("fileInput");
+const pickBtn = document.getElementById("pickBtn");
+const statusEl = document.getElementById("status");
+const dlRow = document.getElementById("dlRow");
+const dlZipBtn = document.getElementById("dlZipBtn");
+const dlCddBtn = document.getElementById("dlCddBtn");
+
+let lastOutput = null;
+
+function setStatus(msg, cls) {
+  statusEl.style.display = "block";
+  statusEl.className = "status " + cls;
+  statusEl.textContent = msg;
+}
+
+function toHex(buf) {
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function sha256Hex(u8) {
+  const hash = await crypto.subtle.digest("SHA-256", u8);
+  return toHex(hash);
+}
+
+async function gunzip(u8) {
+  const ds = new DecompressionStream("gzip");
+  const writer = ds.writable.getWriter();
+  writer.write(u8);
+  writer.close();
+  const ab = await new Response(ds.readable).arrayBuffer();
+  return new Uint8Array(ab);
+}
+
+function makeCdi(size) {
+  const b = new Uint8Array(278).fill(0x20);
+  const name = "D878UV_1G.bin\0";
+  for (let i = 0; i < name.length; i++) b[i] = name.charCodeAt(i);
+  const dv = new DataView(b.buffer);
+  dv.setUint32(256, 0x08004000, true);
+  dv.setUint32(260, size, true);
+  b.fill(0, 264, 278);
+  b[270] = 1;
+  return b;
+}
+
+function makeSpi(tag, size) {
+  const b = new Uint8Array(51);
+  b[0] = 0x20; b[4] = 0x01;
+  new DataView(b.buffer).setUint32(6, size, true);
+  const putStr = (off, s, len) => {
+    for (let i = 0; i < len; i++) b[off + i] = i < s.length ? s.charCodeAt(i) : 0x20;
+  };
+  putStr(14, tag, 8);
+  putStr(22, "V100", 4);
+  putStr(26, tag, 16);
+  putStr(42, "V100", 8);
+  b[50] = 0;
+  return b;
+}
+
+// Minimal uncompressed (STORE) ZIP builder with standard IEEE CRC32 (zero dependencies)
+const CRC_TAB = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(u8) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < u8.length; i++) c = CRC_TAB[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+
+function buildZip(files) {
+  const enc = new TextEncoder();
+  const localParts = [];
+  const cdParts = [];
+  let offset = 0;
+  for (const f of files) {
+    const nameBytes = enc.encode(f.name);
+    const data = f.data;
+    const crc = crc32(data);
+
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, data.length, true);
+    lv.setUint32(22, data.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lh.set(nameBytes, 30);
+    localParts.push(lh, data);
+
+    const cd = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(cd.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, data.length, true);
+    cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint32(42, offset, true);
+    cd.set(nameBytes, 46);
+    cdParts.push(cd);
+
+    offset += lh.length + data.length;
+  }
+  const cdSize = cdParts.reduce((s, a) => s + a.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+
+  const total = offset + cdSize + eocd.length;
+  const out = new Uint8Array(total);
+  let p = 0;
+  for (const part of [...localParts, ...cdParts, eocd]) {
+    out.set(part, p);
+    p += part.length;
+  }
+  return out;
+}
+
+function downloadBlob(u8, filename, mime) {
+  const url = URL.createObjectURL(new Blob([u8], { type: mime }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+async function handleFile(file) {
+  dlRow.style.display = "none";
+  lastOutput = null;
+  setStatus("Hashing " + file.name + " (" + file.size.toLocaleString() + " bytes)...", "info");
+  try {
+    const stock = new Uint8Array(await file.arrayBuffer());
+    const sha = await sha256Hex(stock);
+    // Match against all patches (fetch header to verify exact SHA)
+    let matched = null;
+    for (const p of PATCHES) {
+      if (stock.length === p.stockLen) {
+        const resp = await fetch(p.url);
+        if (!resp.ok) throw new Error("Failed to fetch patch " + p.url + " (HTTP " + resp.status + ")");
+        const patchBytes = new Uint8Array(await resp.arrayBuffer());
+        const hdrSha = toHex(patchBytes.slice(16, 48));
+        if (hdrSha === sha) {
+          matched = { cfg: p, patchBytes };
+          break;
+        }
+      }
+    }
+    if (!matched) {
+      setStatus(
+        "Unrecognized firmware file!\n" +
+        "Got: " + file.name + " (" + stock.length + " bytes, SHA-256: " + sha.slice(0, 16) + "...)\n" +
+        "Please supply the official unmodified AnyTone V4.00 .CDD\n" +
+        "(D878UVII_V4.00_20250725.CDD = 931,392 B or D878UV_V4.00_20250725.CDD = 931,328 B).",
+        "err"
+      );
+      return;
+    }
+
+    const { cfg, patchBytes } = matched;
+    const dv = new DataView(patchBytes.buffer, patchBytes.byteOffset, patchBytes.byteLength);
+    const magic = String.fromCharCode(patchBytes[0], patchBytes[1], patchBytes[2], patchBytes[3]);
+    if (magic !== "HXZP") throw new Error("Invalid HXZP patch file");
+    const flags = dv.getUint16(6, true);
+    const outLen = dv.getUint32(12, true);
+    const wantOutSha = toHex(patchBytes.slice(48, 80));
+    const hunkCount = dv.getUint32(80, true);
+
+    setStatus("Matched " + cfg.model + "! Applying " + hunkCount + " patch hunks...", "info");
+    const payload = (flags & 1) ? await gunzip(patchBytes.slice(96)) : patchBytes.slice(96);
+    const pv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+
+    const out = new Uint8Array(outLen);
+    out.fill(0xFF);
+    out.set(stock.subarray(0, Math.min(stock.length, outLen)), 0);
+
+    let pos = 0;
+    for (let k = 0; k < hunkCount; k++) {
+      const off = pv.getUint32(pos, true);
+      const len = pv.getUint32(pos + 4, true);
+      pos += 8;
+      out.set(payload.subarray(pos, pos + len), off);
+      pos += len;
+    }
+
+    const gotSha = await sha256Hex(out);
+    if (gotSha !== wantOutSha) {
+      throw new Error("Output SHA-256 mismatch! Got " + gotSha + ", expected " + wantOutSha);
+    }
+
+    const cdi = makeCdi(out.length);
+    const spi = makeSpi(cfg.tag, out.length);
+    const zip = buildZip([
+      { name: cfg.stem + ".CDD", data: out },
+      { name: cfg.stem + ".CDI", data: cdi },
+      { name: cfg.stem + ".spi", data: spi }
+    ]);
+
+    lastOutput = { cfg, cdd: out, zip };
+    setStatus(
+      "PATCH VERIFIED OK!\n" +
+      "Model:   " + cfg.model + "\n" +
+      "Output:  " + cfg.stem + ".CDD (" + out.length.toLocaleString() + " bytes)\n" +
+      "SHA-256: " + gotSha + "\n" +
+      "Ready to download and flash!",
+      "ok"
+    );
+    dlRow.style.display = "block";
+  } catch (e) {
+    setStatus("ERROR: " + e.message, "err");
+  }
+}
+
+pickBtn.addEventListener("click", (e) => { e.stopPropagation(); fileInput.click(); });
+dropzone.addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => { if (fileInput.files[0]) handleFile(fileInput.files[0]); });
+dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("drag"); });
+dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag"));
+dropzone.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dropzone.classList.remove("drag");
+  if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
+});
+dlZipBtn.addEventListener("click", () => {
+  if (lastOutput) downloadBlob(lastOutput.zip, lastOutput.cfg.zipName, "application/zip");
+});
+dlCddBtn.addEventListener("click", () => {
+  if (lastOutput) downloadBlob(lastOutput.cdd, lastOutput.cfg.stem + ".CDD", "application/octet-stream");
+});
+</script>
+</body>
+</html>

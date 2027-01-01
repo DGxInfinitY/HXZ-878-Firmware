@@ -25,6 +25,7 @@ channel, which every image built here has. The port is `/dev/ttyACM0`; set `D878
 | `bt_kiss.py` | wireless BLE KISS TNC client and TCP/PTY bridge for the `tnc` mod (`ET12_AQQX` service `0xFFE1`) | TX |
 | `dmrmodem.py` | the radio as a DMR modem (`dmrmodem` mod): monitor, text messages, UDP, ping, network adapter | TX |
 | `sat_update.py` | fetch CelesTrak TLEs and build/upload the binary `SAT2` database for the `sat` mod (NAND `0x02EC0000`) | W R |
+| `hxz_patch.py` | generate, apply, and verify zero-vendor-byte `.hxzp` binary delta patches for V4.00 `.CDD` images | |
 | `selfflash.py` | back end of `flash.py`, plus developer commands; to flash, use `flash.py` | W R |
 
 ## Reverse engineering the main firmware
