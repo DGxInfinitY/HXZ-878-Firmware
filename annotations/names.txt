@@ -1257,7 +1257,7 @@
 0809ea40 __aeabi_dmul
 0809eb94 __fpl_dcmp_InfNaN
 0809ec3c __aeabi_cdrcmple
-0809eca8 __aeabi_dsub
+0809eca8 __aeabi_drsub
 0809ecc0 _dsqrt
-0809ee8c __aeabi_drsub
+0809ee8c __aeabi_dsub
 0809f0c4 __ARM_scalbn

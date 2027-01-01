@@ -21,8 +21,10 @@ channel, which every image built here has. The port is `/dev/ttyACM0`; set `D878
 | `scanlist.py` | show scan lists, or set their Revert Channel (stock PC link) | W R |
 | `scope.py` | spectrum waterfall in the terminal, using the radio's own receiver | |
 | `txaudio.py` | transmit a WAV file or spoken text over USB, no audio cable | TX |
-| `kiss.py` | control the `tnc` mod: on/off, status, send and receive packets | TX |
+| `kiss.py` | control the `tnc` mod over USB: on/off, status, send and receive packets | TX |
+| `bt_kiss.py` | wireless BLE KISS TNC client and TCP/PTY bridge for the `tnc` mod (`ET12_AQQX` service `0xFFE1`) | TX |
 | `dmrmodem.py` | the radio as a DMR modem (`dmrmodem` mod): monitor, text messages, UDP, ping, network adapter | TX |
+| `sat_update.py` | fetch CelesTrak TLEs and build/upload the binary `SAT2` database for the `sat` mod (NAND `0x02EC0000`) | W R |
 | `selfflash.py` | back end of `flash.py`, plus developer commands; to flash, use `flash.py` | W R |
 
 ## Reverse engineering the main firmware

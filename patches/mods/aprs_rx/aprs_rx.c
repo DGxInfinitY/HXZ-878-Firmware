@@ -279,7 +279,7 @@ void aprs_p14(void)
     if (n && !aprs_rx_frame_ready) {
         APRS_ON_FRAME(st->pbuf, n);
         if (n <= STOCK_MAXF && aprs_channel() && aprs_tx_holdoff == 0 && ana_rx_audio_open) {
-            static const char hdr[7] = "+APRS:~";
+            static const char hdr[] = "+APRS:~";
             for (uint32_t i = 0; i < 7; i++)
                 aprs_rx_frame[i] = (uint8_t)hdr[i];
             for (uint32_t i = 0; i < n; i++)

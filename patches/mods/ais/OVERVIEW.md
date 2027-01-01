@@ -2,7 +2,8 @@
 AIS receive (ships only) shown through the stock APRS UI. User guide: `docs/features.md`. Reference decoder `tools/aisrx.py` uses the same integer arithmetic; `vectors.json` = off-air bursts for the build test.
 
 ## Activation and structure
-- Active when `rx_freq_10hz` is 161.975/162.025 (or `test_freq`, poked by the host) and `screen_id` != 0x22 (scope).
+- Active automatically whenever `rx_freq_10hz` is 161.975/162.025 (or `test_freq`, poked by the host) and `screen_id` != 0x22 (scope).
+- Also adds a chainable Main Menu launcher row (with 16×16 ship icon on `menu_L1_show`/`menu_L1_enter`/`menu_icon_row`): `"AIS: Ch A"` saves `cur_chan_rec[0..15]` and tunes RAM to 161.975 MHz analog; `"AIS: ->Ch B"` switches to 162.025 MHz; `"AIS: Exit"` restores the saved channel record verbatim (all RAM-only; NAND channels untouched).
 - Chip setup: wrapper on `task_p7_rf_cmd`'s `rf_cmd_apply_lo` call (0x08061730) re-applies it right after every stock profile load, **inside p7's `at1846_bus_sem` hold**, so it must not pend the semaphore. p14 keeps a 100 ms backstop check (0x30/0x33/0x58) and rewrites the tracking-filter PWM.
 - Everything else hangs off the p14 hook: claims TIM6 (mode 6, 38.4 kHz; APRS is mode 5, so `tnc`/`aprs_rx` chain and get no samples while on AIS), pauses dual watch and power save.
 - Dual-watch pause flag is `radio_settings[0x3D]` (=1), not mod RAM: any stock `settings_save_nand` stores it together with 0x2D, so a power cycle while paused still restores (a RAM flag would be lost while 0x2D=0 persists). Store order is the invariant: flag before clearing 0x2D, 0x2D before clearing flag, so a preempting save never catches "off, not paused". Restore is RAM-only; NAND keeps restoring at each boot until a stock save. Never call `settings_save_nand` from p14: unlocked shared `nand_page_buf` vs UI-task saves.

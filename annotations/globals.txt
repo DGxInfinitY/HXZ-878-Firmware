@@ -83,6 +83,7 @@
 20000EAD bt_rx_len              u8
 20000EB3 bt_rx_hold             u8     # !=0: bt_uart4_rx_byte drops bytes (set while a frame is processed)
 20000EDC bt_module_ok           u8     # bt_board_probe got an answer
+20000EF0 bt_uart4_tx_sem        ptr    # OS_EVENT*: UART4 TX lock (pended/posted around uart4_send_byte in bt_send_at)
 20000F48 aprs_board_present     u8     # probe reply starts "APRS"; unhides Ana APRS Info / APRS Receive menus
 # --- APRS RX (frames arrive as "+APRS:" + raw AX.25 on UART4; see docs/aprs.md)
 20000F49 aprs_rx_in_frame       u8
@@ -387,3 +388,6 @@
 080DDAB6 vol_gain_code          u8[36] # codec headphone gain, 6-bit two's complement: -6..+29 dB in 1 dB steps
 20001060 battery_10mv           u16    # battery voltage in 10 mV, new average every 32 battery_monitor_step polls
 20001064 battery_icon_level     u8     # status row battery icon 0 (red) - 3, with hysteresis, frozen during TX
+2000081C gps_fix_valid          u8     # 1 = GPS has a valid position fix (gates aprs_calc_dist_bearing live coords)
+20005C76 gps_lat_str            u8[15] # own live GPS latitude ASCII in decimal degrees + N/S (e.g. "40.12345N")
+20005C85 gps_lon_str            u8[15] # own live GPS longitude ASCII in decimal degrees + E/W (e.g. "105.23456W")

@@ -49,6 +49,14 @@ static int tnc_demod_on(void);
 #define USB_WAIT     20u                    /* p3 loops to wait for the previous IN packet */
 #define NROWS 16u
 #define BOOT_LOOPS   100u                   /* p3 loops after boot before a saved TNC mode is restored */
+#define BT_ON_SET    0xB1u                  /* radio_settings[0xB1]: Bluetooth enabled */
+#define BT_CHUNK     20u                    /* BLE 4.1 ATT_MTU=23 -> 20 B max per AT+DATA=00, notify */
+#define BT_PACE      3u                     /* p3 ticks (30 ms) between 20-byte BLE notifications */
+#if defined(HW_APRS) && HW_APRS
+#define BT_IN_SZ     256u                   /* UVII: room for 12+ rapid 20-byte BLE writes */
+#else
+#define BT_IN_SZ     64u                    /* UV: compact ring fits beside all other mods */
+#endif
 
 enum { T_IDLE, T_READY, T_KEYED, T_SENDING };
 enum { K_HUNT, K_CMD, K_DATA, K_HW, K_PARAM, K_SKIP };
@@ -74,6 +82,14 @@ struct tnc {
     uint8_t  txbuf[TXMAX];
     uint8_t  kraw[MAXF];
     uint32_t ostime;                        /* OSTime at the last p3 step: going backwards = reboot */
+    uint8_t  my_vis, my_id;                 /* our visible row index & logical ID in the main menu */
+    /* BLE KISS transport (ET12_AQQX service 0xFFE1: 0xFFE2 Notify / 0xFFE3 Write -> UART4 +DATA:00,) */
+    uint8_t  usb_done, bt_done;             /* per-transport completion flags for current kraw[] frame */
+    uint8_t  bt_kph, bt_pace;               /* BLE KISS outbound phase (0..2) and pacing countdown */
+    uint16_t bt_kpos;                       /* BLE KISS outbound cursor in kraw[] */
+    volatile uint16_t bt_in_head;           /* UART4 IRQ producer index into bt_in[] */
+    volatile uint16_t bt_in_tail;           /* task_p3 consumer index into bt_in[] */
+    uint8_t  bt_in[BT_IN_SZ];               /* IRQ-safe ring of raw KISS bytes from +DATA:00, */
 };
 #define TOFF ((sizeof(struct state) + 7u) & ~7u)
 #define TN ((struct tnc *)(MOD_RAM + TOFF))
@@ -105,12 +121,19 @@ static int tnc_demod_on(void)
 }
 #endif
 
+static int bt_active(void)
+{
+    return bt_module_ok == 1u && radio_settings[BT_ON_SET] != 0u;
+}
+
 static void tnc_on_frame(const uint8_t *buf, uint32_t n)       /* p14 */
 {
     struct tnc *t = T();
     if (!t->on || n < 3)
         return;
-    if (t->klen || usb_dev_state != 3) {
+    int want_usb = usb_dev_state == 3;
+    int want_bt  = bt_active();
+    if (t->klen || (!want_usb && !want_bt)) {
         t->rx_drop++;
         return;
     }
@@ -119,6 +142,10 @@ static void tnc_on_frame(const uint8_t *buf, uint32_t n)       /* p14 */
         t->kraw[i] = buf[i];
     t->kpos = 0;
     t->kph = 0;
+    t->usb_done = want_usb ? 0u : 1u;
+    t->bt_kpos = 0;
+    t->bt_kph = 0;
+    t->bt_done = want_bt ? 0u : 1u;
     t->rx_frames++;
     t->klen = (uint16_t)n;                  /* hand-over to p3: written last */
 }
@@ -147,8 +174,11 @@ static void decoder_reset(struct tnc *t)
 {
     t->kin = K_HUNT;
     t->rlen = 0;
+    t->bt_in_tail = t->bt_in_head;
     if (t->tstate == T_READY)
         t->tstate = T_IDLE;
+    t->usb_done = 1u;
+    t->bt_done = 1u;
     t->klen = 0;
 }
 
@@ -201,8 +231,15 @@ static void tnc_mode_apply(struct tnc *t, uint32_t on, uint32_t boot)
 static void row_label(struct tnc *t)
 {
     const char *l = (t->req ? t->req == 2 : t->on) ? LBL_ON : LBL_OFF;
-    for (uint32_t i = 12; i < NROWS; i++)
-        t->items[i] = l;
+    uint32_t id = t->my_id ? t->my_id : 12u;
+    if (id < NROWS) {
+        t->items[id] = l;
+        if ((uintptr_t)list_items >= 0x20000000u && list_items != t->items) {
+            const char *cur = list_items[id];
+            if (cur == LBL_OFF || cur == LBL_ON)
+                ((const char **)list_items)[id] = l;
+        }
+    }
 }
 
 /* Feed KISS bytes; stops right after a complete data frame (the frame then owns txbuf until sent). */
@@ -302,10 +339,10 @@ void tnc_rx_arm(void *h)
 static void kiss_out(struct tnc *t)
 {
     uint32_t n = t->klen;
-    if (!n)
+    if (!n || t->usb_done)
         return;
     if (usb_dev_state != 3) {
-        t->klen = 0;
+        t->usb_done = 1u;
         return;
     }
     if (!usb_tx_done && ++t->usb_wait < USB_WAIT)
@@ -333,8 +370,121 @@ static void kiss_out(struct tnc *t)
     usb_ep_tx_start(usb_cdc_handle, 0x81, c, k);
     if (done) {
         t->kph = 0;
-        t->klen = 0;
+        t->usb_done = 1u;
     }
+}
+
+/* BLE KISS outbound (p3): stream kraw[] in <=20-byte AT+DATA=00,<len>\r\n<raw> bursts over UART4. */
+static void bt_kiss_out(struct tnc *t)
+{
+    uint32_t n = t->klen;
+    if (!n || t->bt_done)
+        return;
+    if (!bt_active()) {
+        t->bt_done = 1u;
+        return;
+    }
+    if (t->bt_pace) {
+        t->bt_pace--;
+        return;
+    }
+    uint8_t c[BT_CHUNK];
+    uint32_t k = 0, done = 0;
+    if (t->bt_kph == 0) {
+        c[k++] = FEND; c[k++] = 0; t->bt_kph = 1; t->bt_kpos = 0;
+    }
+    while (t->bt_kph == 1 && k + 2u <= BT_CHUNK) {
+        uint32_t b = t->kraw[t->bt_kpos++];
+        if (b == FEND) { c[k++] = FESC; c[k++] = TFEND; }
+        else if (b == FESC) { c[k++] = FESC; c[k++] = TFESC; }
+        else c[k++] = (uint8_t)b;
+        if (t->bt_kpos >= n)
+            t->bt_kph = 2;
+    }
+    if (t->bt_kph == 2 && k < BT_CHUNK) {
+        c[k++] = FEND;
+        done = 1;
+    }
+    if (k) {
+        void *sem = bt_uart4_tx_sem;
+        uint8_t err = 0;
+        if (sem)
+            OSSemPend(sem, 20, &err);
+        if (err == 0) {
+            static const char pfx[] = "AT+DATA=00,";
+            for (uint32_t i = 0; i < 11u; i++)
+                uart4_send_byte((uint8_t)pfx[i]);
+            uart4_send_byte('0' + k / 10u);
+            uart4_send_byte('0' + k % 10u);
+            uart4_send_byte('\r');
+            uart4_send_byte('\n');
+            for (uint32_t i = 0; i < k; i++)
+                uart4_send_byte(c[i]);
+            if (sem)
+                OSSemPost(sem);
+            t->bt_pace = BT_PACE;
+        } else {
+            return;                         /* UART4 busy: retry next p3 tick without losing bytes */
+        }
+    }
+    if (done) {
+        t->bt_kph = 0;
+        t->bt_done = 1u;
+    }
+}
+
+/* Drain raw KISS bytes pushed by tnc_bt_rx() from UART4 IRQ into bt_in[]. Runs in task_p3. */
+static void bt_drain(struct tnc *t)
+{
+    while (t->bt_in_tail != t->bt_in_head && t->on && t->tstate == T_IDLE) {
+        uint32_t tail = t->bt_in_tail & (BT_IN_SZ - 1u);
+        uint32_t head = t->bt_in_head & (BT_IN_SZ - 1u);
+        uint32_t avail = head > tail ? head - tail : BT_IN_SZ - tail;
+        powersave_hold = powersave_active ? 0 : 500;
+        uint32_t k = kiss_feed(t, t->bt_in + tail, avail);
+        t->bt_in_tail = (uint16_t)(t->bt_in_tail + k);
+        if (!t->on) {
+            t->bt_in_tail = t->bt_in_head;
+            break;
+        }
+    }
+}
+
+/* Chained UART4 RX hook (IRQ context: bt_rx_line_at_byte -> bt_parse_at_response):
+ * When TNC mode is on and a complete "+DATA:00,<len>\r\n<payload>" arrives from BLE 0xFFE3,
+ * copy the raw binary bytes into bt_in[] for task_p3, then let stock clean up bt_rxbuf. */
+void tnc_next_bt_rx(void);
+void tnc_bt_rx(void)
+{
+    struct tnc *t = TN;
+    if (t->magic == TMAGIC && t->on) {
+        uint32_t len = bt_rx_len;
+        static const char pfx[] = "+DATA:00,";
+        int match = len >= 12u;
+        for (uint32_t i = 0; match && i < 9u; i++)
+            if (bt_rxbuf[i] != (uint8_t)pfx[i])
+                match = 0;
+        if (match) {
+            uint32_t pos = 9u, dlen = 0u;
+            while (pos < len && bt_rxbuf[pos] >= '0' && bt_rxbuf[pos] <= '9')
+                dlen = dlen * 10u + (uint32_t)(bt_rxbuf[pos++] - '0');
+            if (pos > 9u && pos + 2u <= len && bt_rxbuf[pos] == '\r' && bt_rxbuf[pos + 1u] == '\n') {
+                uint32_t start = pos + 2u;
+                if (start + dlen <= len) {
+                    uint16_t h = t->bt_in_head;
+                    uint16_t tail = t->bt_in_tail;
+                    for (uint32_t i = 0; i < dlen; i++) {
+                        if ((uint16_t)(h - tail) >= BT_IN_SZ)
+                            break;
+                        t->bt_in[h & (BT_IN_SZ - 1u)] = bt_rxbuf[start + i];
+                        h++;
+                    }
+                    t->bt_in_head = h;
+                }
+            }
+        }
+    }
+    tnc_next_bt_rx();
 }
 
 static uint32_t rnd(struct tnc *t)
@@ -425,7 +575,11 @@ void tnc_p3(void)
         if (want != t->on)
             tnc_mode_apply(t, want, 0);
     }
+    bt_drain(t);
     kiss_out(t);
+    bt_kiss_out(t);
+    if (t->klen && t->usb_done && t->bt_done)
+        t->klen = 0;
     tx_step(t);
     radio_quiesce_for_pc();
 }
@@ -455,17 +609,33 @@ void tnc_prepare(void)
     t->tstate = T_SENDING;
 }
 
+/* chained menu hooks: next mod on the same site, or the stock function */
+uint32_t tnc_next_menu_count(uint32_t n);
+void     tnc_next_menu_enter(uint32_t node, uint32_t redraw);
+uint32_t tnc_next_icon(int x0, int y, int w, int h, int ix, int iy, uint32_t addr);
+
+static int is_our_menu(struct tnc *t)
+{
+    uint32_t id = t->my_id;
+    if (id < 12u || id >= NROWS || (uintptr_t)list_items < 0x20000000u)
+        return 0;
+    const char *p = list_items[id];
+    return p == LBL_OFF || p == LBL_ON;
+}
+
 /* menu_L1_show: list_count = menu_top_hide_count(n) -> one more row, at the logical ID the stock
  * visible->ID map gives the row after the last visible one; list_items -> our copy with that row. */
 uint32_t tnc_menu_count(uint32_t n)
 {
-    uint32_t c = menu_top_hide_count(n);
+    uint32_t c = tnc_next_menu_count(n);
     struct tnc *t = T();
     uint32_t id = menu_top_vis_to_id(c);
     if (n > 12 || id < n || id >= NROWS)
         return c;
-    for (uint32_t i = 0; i < n; i++)
+    for (uint32_t i = 0; i < id; i++)
         t->items[i] = list_items[i];
+    t->my_vis = (uint8_t)c;
+    t->my_id  = (uint8_t)id;
     row_label(t);
     list_items = t->items;
     return c + 1;
@@ -475,8 +645,8 @@ uint32_t tnc_menu_count(uint32_t n)
 void tnc_menu_enter(uint32_t node, uint32_t redraw)
 {
     struct tnc *t = T();
-    if (list_items != t->items || list_cursor != list_count - 1) {
-        menu_goto_node(node, redraw);
+    if (!is_our_menu(t) || list_cursor != t->my_vis) {
+        tnc_next_menu_enter(node, redraw);
         return;
     }
     t->req = t->on ? 1 : 2;                 /* p3 applies it within 10 ms */
@@ -485,7 +655,7 @@ void tnc_menu_enter(uint32_t node, uint32_t redraw)
 }
 
 /* 16x16 menu icon: packet modem with antenna. Colors RGB565; '.' = the row background. */
-static const char ICON[16][16] = {
+static const char ICON[16][17] = {
     "................", "...c.......c....", "..c..c.a.c..c...", ".c..c..a..c..c..",
     ".c..c..a..c..c..", ".c..c..a..c..c..", "..c..c.a.c..c...", "...c...a...c....",
     ".......a........", ".LLLLLLLLLLLLLL.", ".LDDDDDDDDDDDDL.", ".LDgDyDrDDkkkDL.",
@@ -517,9 +687,11 @@ static void lcd_byte(uint32_t b)
 /* renderer, top menu row icon (selected / unselected call): stock draw, then ours over our row's slot */
 uint32_t tnc_icon(int x0, int y, int w, int h, int ix, int iy, uint32_t addr)
 {
-    uint32_t r = menu_icon_row(x0, y, w, h, ix, iy, addr);
+    uint32_t r = tnc_next_icon(x0, y, w, h, ix, iy, addr);
+    struct tnc *t = T();
     uint32_t off = addr - 0x1A0000u;
-    if (list_items != T()->items || off >= 0x4000u || ((off & 0x1FFFu) >> 9) != (menu_icon_shift ? 12u : 11u))
+    uint32_t want_slot = (uint32_t)(t->my_id - 1u) + (menu_icon_shift ? 1u : 0u);
+    if (!is_our_menu(t) || off >= 0x4000u || ((off & 0x1FFFu) >> 9) != want_slot)
         return r;
     uint32_t bg = (off & 0x2000u) ? 0x0254u : 0x0000u;    /* stock icons' baked-in row backgrounds */
     lcd_set_window((uint32_t)ix, (uint32_t)iy, (uint32_t)ix + 15u, (uint32_t)iy + 15u);
@@ -537,13 +709,19 @@ uint32_t tnc_icon(int x0, int y, int w, int h, int ix, int iy, uint32_t addr)
     return r;
 }
 
-/* paint_standby -> status_bar_paint: then red "TNC" in the row's free gap (x 88..111) while on. */
+/* paint_standby -> status_bar_paint: clear our label BEFORE stock paints (so stock icons at x 88..111
+ * redraw cleanly on top), then draw red "TNC" while on. */
 #define LBL_X0 0x58u
 #define LBL_X1 0x6Fu
 void tnc_status_bar(void)
 {
-    status_bar_paint();
     struct tnc *t = T();
+    if (screen_id < 0x0D && !t->on && t->shown) {
+        lcd_fill_rect_rounded(LBL_X0, 2, LBL_X1, 10, 0);
+        disp_dirty_bits |= 0xFFFFu;         /* force stock status_bar_paint to redraw any icon under x 88..111 */
+        t->shown = 0;
+    }
+    status_bar_paint();
     if (screen_id >= 0x0D)
         return;
     if (t->on) {
@@ -554,8 +732,5 @@ void tnc_status_bar(void)
         ui_fg_color = fg;
         ui_bg_color = bg;
         t->shown = 1;
-    } else if (t->shown) {
-        lcd_fill_rect_rounded(LBL_X0, 2, LBL_X1, 10, 0);
-        t->shown = 0;
     }
 }

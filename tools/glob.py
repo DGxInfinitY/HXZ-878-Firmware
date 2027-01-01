@@ -14,8 +14,17 @@ move them into a section when convenient. The file stays the source of truth: a 
 import re
 import sys
 
-import gh
-import hcfg
+if __name__ != "__main__":
+    # Python 3.14's pathlib imports stdlib `glob`; delegate when tools/ is on sys.path.
+    import importlib.util as _iu
+    import sysconfig as _sc
+    _spec = _iu.spec_from_file_location("_stdlib_glob", _sc.get_path("stdlib") + "/glob.py")
+    _mod = _iu.module_from_spec(_spec)
+    _spec.loader.exec_module(_mod)
+    globals().update({k: v for k, v in _mod.__dict__.items() if k != "__name__"})
+else:
+    import gh
+    import hcfg
 
 SECTION = "# --- unsorted (tools/glob.py)"
 

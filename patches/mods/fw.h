@@ -136,6 +136,14 @@ void usb_cdc_rx_arm(void *handle);
 void usb_ep_tx_start(void *handle, uint32_t ep, const void *buf, uint32_t len);   /* copies the first packet at once */
 void radio_quiesce_for_pc(void);
 
+/* --- BT (UART4) --- */
+extern volatile uint8_t  bt_rxbuf[200];            /* UART4 RX line/data buffer */
+extern volatile uint8_t  bt_rx_len;
+extern volatile uint8_t  bt_module_ok;             /* 1 = BT board answered AT+VER? */
+extern void *volatile    bt_uart4_tx_sem;          /* OS_EVENT*: guards uart4_send_byte in bt_send_at */
+void bt_parse_at_response(void);
+void uart4_send_byte(uint32_t b);
+
 /* --- APRS TX (docs/aprs.md) --- */
 extern volatile uint8_t  sig_seq_state;            /* != 0 while the AFSK frame is going out */
 extern volatile uint8_t  aprs_tx_restore_after;
@@ -162,11 +170,25 @@ void vol_level_set(uint32_t level);                /* popup + vol_level_apply */
 /* --- battery (patches/mods/volts/OVERVIEW.md) --- */
 extern volatile uint16_t battery_10mv;             /* battery voltage, 10 mV units */
 void battery_icon_level_update(void);
+void lcd_draw_bitmap_1bpp(uint32_t x, uint32_t y, uint32_t icon);
+
+/* --- GPS & RTC (patches/mods/sat/OVERVIEW.md) --- */
+extern volatile uint8_t  gps_fix_valid;            /* 1 = GPS has a valid fix */
+extern volatile uint8_t  gps_lat_str[15];          /* decimal degrees + N/S */
+extern volatile uint8_t  gps_lon_str[15];          /* decimal degrees + E/W */
+uint32_t RTC_GetCounter(void);                     /* hardware RTC counter: UTC Unix seconds */
+double sin(double x);
+double cos(double x);
+double sqrt(double x);
+double atan(double x);
 
 /* --- menus (docs/ui.md) --- */
+extern volatile uint8_t  menu_node;                /* KeyTab index (0 = main menu L1) */
+extern volatile uint32_t menu_path[20];            /* menu cursor history by depth (L1..Ln) */
 extern const char *const *volatile list_items;
 extern volatile uint32_t list_count;
 extern volatile uint32_t list_cursor;
+void menu_list_top_update(void);
 uint32_t menu_top_hide_count(uint32_t n);
 uint32_t menu_top_vis_to_id(uint32_t vis);
 void menu_goto_node(uint32_t node, uint32_t redraw);

@@ -8,10 +8,18 @@ import zlib
 from pathlib import Path
 
 NAME = "ais"
-VERSION = 1
-RAM = 3424
+VERSION = 2
+RAM = 3512
 SOURCES = ["ais.c"]
 HOOKS = [
+    dict(site=0x080452A8, orig="fff73eff", asm="bl {ais_menu_count}", next="ais_next_menu_count", stock="menu_top_hide_count",
+         why="menu_L1_show -> menu_top_hide_count: add 'AIS: Ch A/->Ch B/Exit' row to main menu (chainable)"),
+    dict(site=0x08045A50, orig="fff796f8", asm="bl {ais_menu_enter}", next="ais_next_menu_enter", stock="menu_goto_node",
+         why="menu_L1_enter -> menu_goto_node: Enter tunes AIS Ch A -> Ch B -> restores previous channel"),
+    dict(site=0x08038C0A, orig="fcf76cf9", asm="bl {ais_icon}", next="ais_next_icon", stock="menu_icon_row",
+         why="menu renderer, top menu, selected row -> menu_icon_row: 16x16 ship icon"),
+    dict(site=0x08038C34, orig="fcf757f9", asm="bl {ais_icon}", next="ais_next_icon", stock="menu_icon_row",
+         why="menu renderer, top menu, unselected row -> menu_icon_row"),
     dict(site=0x08004A4C, orig="032801d106f092f8", asm="nop\nnop\nbl {ais_tim6}", next="ais_next_tim6", stock="tim6_audio_zero_cross_period",
          why="TIM6_IRQHandler: every mode except 1/2 reaches ais_tim6(mode); 6 = demod, others go down the chain"),
     dict(site=0x08029D64, orig="4ef05cfc", asm="bl {ais_p14}", next="ais_next_p14", stock="aprs_rx_frame_process",
@@ -334,5 +342,85 @@ def test(e, m, fw):
     assert boot(0, 0, 14565000) == (0, 0) and not posts, "dual watch switched off by hand came back"
     assert boot(0, 0, AIS_HZ) == (0, 0) and not posts
     assert boot(0, 0xFF, 14565000) == (0, 0), "a stray settings byte restored dual watch"
-    return ("off-channel idle, TX blocked, chip profile, %d recorded bursts (%d repaired), popups, "
+
+    # Main Menu launcher: off AIS -> "AIS: Ch A" -> tunes 161.975 (saves rec) -> "AIS: ->Ch B" ->
+    # tunes 162.025 -> "AIS: Exit" -> restores original channel record verbatim
+    import modemu
+    ITEMS, REC = 0x20011000, 0x20010800
+    gotos, px_cnt, applies = [], [0], []
+    e.stub(fw["menu_goto_node"], lambda e: gotos.append((e.arg(0), e.arg(1))))
+    e.stub(fw["menu_icon_row"], lambda e: 5)
+    e.stub(fw["lcd_set_window"], lambda e: None)
+    e.stub(fw["lcd_write_cmd"], lambda e: None)
+    e.stub(fw["lcd_bus_put_byte"], lambda e: px_cnt.__setitem__(0, px_cnt[0] + 1))
+    e.stub(fw["GPIO_SetBits"], lambda e: None)
+    e.stub(fw["GPIO_ResetBits"], lambda e: None)
+    e.stub(fw["bt_board_present"], lambda e: 1)
+    e.stub(fw["chan_apply"], lambda e: applies.append(1))
+
+    def bcd(f):
+        st_ = "%08d" % f
+        return bytes(int(st_[i:i + 2], 16) for i in range(0, 8, 2))
+
+    def f2b(e):
+        e.write(e.arg(1), bcd(e.arg(0)))
+
+    def reload_side(e):
+        f = int(e.read(REC, 4).hex())
+        e.w32(fw["rx_freq_a"], f)
+        e.w32(fw["rx_freq_10hz"], f)
+
+    e.stub(fw["freq_10hz_to_bcd"], f2b)
+    e.stub(fw["sides_reload_freqs"], reload_side)
+
+    for i in range(12):
+        e.write(0x20011100 + 16 * i, b"item%d\0" % i)
+        e.w32(ITEMS + 4 * i, 0x20011100 + 16 * i)
+
+    orig_rec = bcd(14652000) + bcd(14652000) + bytes([0x01, 0x22, 0x05, 0x05, 0x00, 0x00, 0x00, 0x00])
+    e.write(REC, orig_rec)
+    e.w32(fw["cur_chan_rec"], REC)
+    e.w32(fw["rx_freq_a"], 14652000)
+    e.w32(fw["rx_freq_10hz"], 14652000)
+    e.w8(fw["screen_id"], 0x0D)
+    p14()
+
+    def open_menu():
+        e.w32(fw["list_items"], ITEMS)
+        c = e.call(s["ais_menu_count"], 12)
+        aid = e.call(fw["menu_top_vis_to_id"], c - 1)
+        lbl = e.read(e.r32(e.r32(fw["list_items"]) + 4 * aid), 16).split(b"\0")[0]
+        return c, aid, lbl
+
+    c, aid, lbl = open_menu()
+    assert lbl == b"AIS: Ch A", lbl
+    # Icon draw on our slot
+    e.w8(fw["menu_icon_shift"], 0)
+    e.write(modemu.SP, struct.pack("<3I", 5, 30, 0x1A0000 + 0x200 * (aid - 1)))
+    assert e.call(s["ais_icon"], 5, 27, 16, 22) == 5 and px_cnt[0] == 512, px_cnt[0]
+    # Non-AIS row chains cleanly
+    e.w32(fw["list_cursor"], 0)
+    e.call(s["ais_menu_enter"], 7, 1)
+    assert gotos == [(7, 1)]
+    gotos.clear()
+    # Enter -> tunes AIS Ch A (161.975), analog, returns to standby
+    e.w32(fw["list_cursor"], c - 1)
+    e.call(s["ais_menu_enter"], 7, 1)
+    assert not gotos and e.r32(fw["rx_freq_a"]) == AIS_HZ and (e.r8(REC + 8) & 3) == 0 and e.r8(fw["screen_id"]) == 0
+    # Reopen menu -> "AIS: ->Ch B" -> tunes 162.025
+    e.w8(fw["screen_id"], 0x0D)
+    c, aid, lbl = open_menu()
+    assert lbl == b"AIS: ->Ch B", lbl
+    e.w32(fw["list_cursor"], c - 1)
+    e.call(s["ais_menu_enter"], 7, 1)
+    assert e.r32(fw["rx_freq_a"]) == 16202500 and e.r8(fw["screen_id"]) == 0
+    # Reopen menu -> "AIS: Exit" -> restores original channel record verbatim
+    e.w8(fw["screen_id"], 0x0D)
+    c, aid, lbl = open_menu()
+    assert lbl == b"AIS: Exit", lbl
+    e.w32(fw["list_cursor"], c - 1)
+    e.call(s["ais_menu_enter"], 7, 1)
+    assert e.read(REC, 16) == orig_rec and e.r32(fw["rx_freq_a"]) == 14652000 and e.r8(fw["screen_id"]) == 0
+
+    return ("Main Menu Ch A/B/Exit + icon, off-channel idle, TX blocked, chip profile, %d recorded bursts (%d repaired), popups, "
             "paint hooks, quiet update, dual watch over power cycles; ~%d instructions/sample" % (len(heard), nrep, per))

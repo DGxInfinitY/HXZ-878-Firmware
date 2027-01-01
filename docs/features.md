@@ -6,7 +6,9 @@ All the mods below work together. Build the ones you want, always with `selfflas
 
 ## Waterfall scope
 
-Flash an image with the `scope` mod (`patches/modbuild.py scope selfflash`). Then give it a key:
+Flash an image with the `scope` mod (`patches/modbuild.py scope selfflash`). You can open it directly
+from the **Main Menu → Scope** row (with its own spectrum/waterfall icon) — no hot button required —
+or optionally bind a PF/P key:
 Menu → Settings → Radio Set → Key Func → pick any PF1/PF2/PF3/P1/P2, short or long press → **Predicting**.
 "Predicting" does nothing on V4.00, so the mod hijacks it. Yes, it still says Predicting in the menu.
 Stock firmware hides it from the key lists; the mod puts it back, second from the bottom (just above Sq Level),
@@ -85,8 +87,9 @@ and they are uneven: 1 dB apart near the top, up to 9 dB apart near the bottom. 
 Build the `volts` mod into your image and flash it. The upper right corner then shows the battery voltage, such as
 `7.92`, instead of the battery icon.
 
-- It turns red at the same point where the stock icon would be empty.
-- It updates while you transmit too, so you can see how far the battery sags under load.
+- You can switch between voltage readout and the stock battery bars icon at any time in
+  **Menu → Settings → Radio Set → Display Func → `Batt: Volts` / `Batt: Bars`** (press Enter to toggle; saved across reboots).
+- In Volts mode it turns red at the same point where the stock icon would be empty, and updates while you transmit too so you can see how far the battery sags under load.
 
 ## APRS receive
 
@@ -127,9 +130,13 @@ included.
 - The CPS programming software doesn't work while TNC mode is on. The debug channel (`radio.py`,
   `flash.py`) does, but only one program can have the port open at a time.
 
-`tools/kiss.py` drives it without touching the radio: `on` (enter TNC mode over USB), `off`,
+`tools/kiss.py` drives it over USB without touching the radio: `on` (enter TNC mode over USB), `off`,
 `status` (mode, counters, last TX frequency), `listen [seconds]` (received frames in TNC2 format),
 `send N0CALL APZTNC -p WIDE1-1,WIDE2-1 ">hello"`.
+
+- **Wireless Bluetooth BLE KISS (`tools/bt_kiss.py` & Android app):** on radios with the Bluetooth board (D878UVII Plus / D878UV Plus), turn Bluetooth on in the radio menu along with **TNC Mode: On** — no Bluetooth chip reflashing or pairing PIN required! The mod bridges KISS directly over the stock `ET12_AQQX` BLE GATT UART service (`0xFFE1`: `0xFFE2` Notify / `0xFFE3` Write) even with the USB cable unplugged.
+  - **Linux / desktop:** use `tools/bt_kiss.py listen`, `send`, or `bridge --tcp 127.0.0.1:8001 [--pty /tmp/ttyBTKISS]` for Pat Winlink, YAAC, Xastir, or Direwolf.
+  - **Android:** install **AnyTone KISS Bridge** (`android/anytone_kiss_bridge/README.md`) to bridge BLE `0xFFE1` to `127.0.0.1:8001` in the background for **APRS++** (*TNC on the network*), **APRSdroid** (*TNC (KISS) → TCP/IP*), and **WoAD** (*KISS over TCP/IP* for Winlink & Packet BBS).
 
 ## AIS ship receiver
 
@@ -139,8 +146,11 @@ Build the `ais` mod into your image and flash it.
 
 ### Listening
 
-Tune a VFO or memory channel to **161.975** or **162.025 MHz** and leave it there. There's nothing to
-switch on. While you're on one of those frequencies:
+You can launch AIS straight from **Main Menu → `AIS: Ch A`** (with its own ship icon):
+- Pressing Enter saves your current channel/VFO in RAM and tunes to **161.975 MHz** (AIS Ch A) in analog mode.
+- Opening the menu again shows **`AIS: ->Ch B`** to switch to **162.025 MHz** (AIS Ch B), and then **`AIS: Exit`** to restore your previous channel verbatim (your stored memory channel in NAND is never overwritten).
+
+Or simply tune any VFO or memory channel manually to **161.975** or **162.025 MHz** — AIS still activates automatically whenever you're on those frequencies:
 
 - a red **AIS** shows at the top of the standby screen;
 - dual watch is paused and the screen shows the one channel. Tune away and dual watch comes back;
@@ -179,3 +189,24 @@ list pops up again as new.
 
 APRS decoding (`tnc`, `aprs_rx`) pauses while you're on an AIS frequency. Switch TNC mode on while you're
 somewhere else, or it may not restore dual watch.
+
+## Satellite tracker (`sat`)
+
+Build the `sat` mod into your image (`patches/modbuild.py --model uvii ... sat selfflash`) and load live CelesTrak orbital elements over USB:
+
+```bash
+.venv/bin/python tools/sat_update.py write --lat 40.0150 --lon -105.2705 --alt 1655 --yes
+```
+
+By default `sat_update.py` loads active amateur FM voice and 1200-baud APRS satellites (`ISS (FM)`, `ISS (APRS)`, `SO-50`, `AO-91`, `PO-101`, `AO-123`, `CAS-3H`, `SONATE-2`, `TEVEL2-1`) into the unused SPI NAND slot `0x02EC0000` (pass `--all-modes` to also include SSB/CW linear and weather satellites, or `--custom FILE.json` for your own list).
+
+Open **Main Menu → Satellite** (dish icon):
+- **Observer location:** uses the radio's live GPS fix automatically when locked (green **`GPS`** badge in the header), falling back to your saved home QTH (yellow **`HOM`** badge) when indoors.
+- **Pass list:** predicts passes over the next 24 hours on-device with near-Earth Vallado SGP4, sorted by live passes first then soonest AOS. Use the **knob / Up / Down** to scroll, **Menu** to track the selected bird, **P1** to rescan (refreshes GPS), and **Exit** to leave.
+- **Live radar & Doppler tracker:** shows a polar sky radar (N/E/S/W horizon + pass track + live dot), azimuth/elevation, AOS/LOS countdown, and live Doppler-corrected RX/TX frequencies (RAM-only tuning — your stored channels in NAND are untouched and restored on Exit).
+  - **Knob / Up / Down:** ±500 Hz manual fine-tune offset.
+  - **`*`:** cycle TX power (`Lo` / `Mi` / `Hi` / `Turbo`).
+  - **P1:** toggle arming CTCSS tone (e.g. `74.4 Hz` for SO-50).
+  - **P2:** trigger an APRS TX beacon (on APRS-flagged satellites).
+  - **PTT:** transmit on live Doppler-shifted uplink + CTCSS.
+  - **Exit:** return to the pass list and restore your previous channel, dual watch, and power save.

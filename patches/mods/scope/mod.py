@@ -1,16 +1,24 @@
-"""scope: on-radio spectrum waterfall of the current band; PF key function 55 opens it, P2/P1 zoom.
-Assign "Predicting" to a PF/P key in the radio's key menu. Knob = cursor, P2 = zoom in (finest level:
-tune VFO there), P1 = zoom out / exit, Exit = exit, PTT = exit and transmit."""
+"""scope: on-radio spectrum waterfall of the current band; Main Menu 'Scope' or PF key function 55
+("Predicting") opens it, P2/P1 zoom. Knob = cursor, P2 = zoom in (finest level: tune VFO there),
+P1 = zoom out / exit, Exit = exit, PTT = exit and transmit."""
 import struct
 
 from unicorn.arm_const import UC_ARM_REG_SP
 
 NAME = "scope"
-VERSION = 1
-RAM = 2840                        # struct state (2560 B waterfall history, floor ring)
+VERSION = 2
+RAM = 2904                        # struct state (2560 B waterfall history, floor ring, menu items)
 RAM_BOOT = 1152                   # scan task stack (dead AppTaskStart stack, free after boot); hwtest high-water 328 B
 SOURCES = ["scope.c"]
 HOOKS = [
+    dict(site=0x080452A8, orig="fff73eff", asm="bl {scope_menu_count}", next="scope_next_menu_count", stock="menu_top_hide_count",
+         why="menu_L1_show -> menu_top_hide_count: add 'Scope' row to main menu (chainable)"),
+    dict(site=0x08045A50, orig="fff796f8", asm="bl {scope_menu_enter}", next="scope_next_menu_enter", stock="menu_goto_node",
+         why="menu_L1_enter -> menu_goto_node: Enter on Scope launches scope_open()"),
+    dict(site=0x08038C0A, orig="fcf76cf9", asm="bl {scope_icon}", next="scope_next_icon", stock="menu_icon_row",
+         why="menu renderer, top menu, selected row -> menu_icon_row: 16x16 spectrum/waterfall icon"),
+    dict(site=0x08038C34, orig="fcf757f9", asm="bl {scope_icon}", next="scope_next_icon", stock="menu_icon_row",
+         why="menu renderer, top menu, unselected row -> menu_icon_row"),
     dict(site=0x080124E2, orig="fef712fd", asm="bl {scope_key}", next="scope_next_key", stock="ui_key_handler",
          why="task_p10_keys_ui -> ui_key_handler: scope owns the keys while open; installs key_fn_table[55]"),
     dict(site=0x080124CE, orig="18f0d9fa", asm="bl {scope_ptt}", next="scope_next_ptt", stock="ptt_press",
@@ -392,4 +400,39 @@ def test(e, m, fw):
         for lvl, sp in [(l, s) for l in (2, 1) for s in range(4)]:
             worst = max(worst, coverage_gap(e, S, fw, call, log, lo, hi, lvl, sp))
     assert worst <= 1260, "gap of %.2f kHz between measured frequencies" % (worst / 100)
-    return "Predicting selectable (short/long), passthrough, band select, speed keys, sweep + takeover + tracking filter, re-arm on stock profile reload, render, knob (+acceleration)/zoom/carrier, readback reject, exit/restore, tune (VFO / channel->VFO / V/M refused), PTT, stuck exit, screen loss, no coverage gaps"
+
+    # 11. Main Menu launcher ("Scope") + 16x16 icon + launch from screen_id 0x0D
+    import modemu
+    ITEMS = 0x20011000
+    gotos, px_cnt = [], [0]
+    e.stub(fw["menu_goto_node"], lambda e: gotos.append((e.arg(0), e.arg(1))))
+    e.stub(fw["menu_icon_row"], lambda e: 7)
+    e.stub(fw["lcd_bus_put_byte"], lambda e: px_cnt.__setitem__(0, px_cnt[0] + 1))
+    e.stub(fw["GPIO_SetBits"], lambda e: None)
+    e.stub(fw["GPIO_ResetBits"], lambda e: None)
+    e.stub(fw["bt_board_present"], lambda e: 1)
+    for i in range(12):
+        e.write(0x20011100 + 16 * i, b"item%d\0" % i)
+        e.w32(ITEMS + 4 * i, 0x20011100 + 16 * i)
+    e.w32(fw["list_items"], ITEMS)
+    c = e.call(sy["scope_menu_count"], 12)
+    stock_c = e.call(fw["menu_top_hide_count"], 12)
+    assert c == stock_c + 1, (c, stock_c)
+    sc_id = e.call(fw["menu_top_vis_to_id"], c - 1)
+    assert e.read(e.r32(e.r32(fw["list_items"]) + 4 * sc_id), 16).split(b"\0")[0] == b"Scope"
+    e.w8(fw["menu_icon_shift"], 0)
+    e.write(modemu.SP, struct.pack("<3I", 5, 30, 0x1A0000 + 0x200 * (sc_id - 1)))
+    assert e.call(sy["scope_icon"], 5, 27, 16, 22) == 7 and px_cnt[0] == 512, px_cnt[0]
+    # Enter on another row chains to menu_goto_node; Enter on Scope opens from screen 0x0D
+    e.w32(fw["list_cursor"], 0)
+    e.call(sy["scope_menu_enter"], 7, 1)
+    assert gotos == [(7, 1)]
+    gotos.clear()
+    e.w32(fw["list_cursor"], c - 1)
+    e.w8(fw["screen_id"], 0x0D)
+    e.w8(S + O_STATE, ST_IDLE)
+    e.w32(fw["rx_freq_a"], 14710500)
+    e.call(sy["scope_menu_enter"], 7, 1)
+    assert not gotos and e.r8(fw["screen_id"]) == SCOPE_ID and st() == ST_RUN
+
+    return "Main Menu 'Scope' + icon, Predicting selectable (short/long), passthrough, band select, speed keys, sweep + takeover + tracking filter, re-arm on stock profile reload, render, knob (+acceleration)/zoom/carrier, readback reject, exit/restore, tune (VFO / channel->VFO / V/M refused), PTT, stuck exit, screen loss, no coverage gaps"

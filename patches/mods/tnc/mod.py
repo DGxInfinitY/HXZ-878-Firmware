@@ -10,24 +10,26 @@ APRS = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(APRS)
 
 NAME = "tnc"
-VERSION = 1
-RAM = 2624
-RAM_HW_APRS = 744                               # APRS board: no demodulator state
+VERSION = 2
+RAM = 2656
+RAM_HW_APRS = 1008                              # APRS board: no demodulator state + 256 B BLE KISS RX ring
 SOURCES = ["tnc.c"]
 HOOKS = APRS.HOOKS + [
     dict(site=0x08081158, orig="17f054f9", asm="bl {tnc_rx_arm}",
          why="usb_pc_link_step -> usb_cdc_rx_arm: in TNC mode consume the packet as KISS, re-arm when there's room"),
     dict(site=0x080813E4, orig="fff722ff", asm="bl {tnc_p3}",
-         why="task_p3 loop -> radio_quiesce_for_pc (every 10 ms): KISS output, CSMA + TX state machine"),
+         why="task_p3 loop -> radio_quiesce_for_pc (every 10 ms): KISS output (USB + BLE), CSMA + TX state machine"),
     dict(site=0x0806ED56, orig="fff787fb", asm="bl {tnc_prepare}",
          why="aprs_tx_frame_prepare -> aprs_build_tx_frame: our KISS frame instead of the stock one when keyed"),
-    dict(site=0x080452A8, orig="fff73eff", asm="bl {tnc_menu_count}",
+    dict(site=0x0807518E, orig="fff789fc", asm="bl {tnc_bt_rx}", next="tnc_next_bt_rx", stock="bt_parse_at_response",
+         why="bt_rx_line_at_byte -> bt_parse_at_response: intercept +DATA:00,<len> BLE KISS bytes in TNC mode"),
+    dict(site=0x080452A8, orig="fff73eff", asm="bl {tnc_menu_count}", next="tnc_next_menu_count", stock="menu_top_hide_count",
          why="menu_L1_show -> menu_top_hide_count: one more main-menu row, 'TNC Mode: Off/On'"),
-    dict(site=0x08045A50, orig="fff796f8", asm="bl {tnc_menu_enter}",
+    dict(site=0x08045A50, orig="fff796f8", asm="bl {tnc_menu_enter}", next="tnc_next_menu_enter", stock="menu_goto_node",
          why="menu_L1_enter -> menu_goto_node(7, 1): Enter on our row toggles TNC mode"),
-    dict(site=0x08038C0A, orig="fcf76cf9", asm="bl {tnc_icon}",
+    dict(site=0x08038C0A, orig="fcf76cf9", asm="bl {tnc_icon}", next="tnc_next_icon", stock="menu_icon_row",
          why="menu renderer, top menu, selected row -> menu_icon_row: our icon on our row"),
-    dict(site=0x08038C34, orig="fcf757f9", asm="bl {tnc_icon}",
+    dict(site=0x08038C34, orig="fcf757f9", asm="bl {tnc_icon}", next="tnc_next_icon", stock="menu_icon_row",
          why="menu renderer, top menu, unselected row -> menu_icon_row"),
     dict(site=0x0803F8D8, orig="eff747fa", asm="bl {tnc_status_bar}",
          why="paint_standby -> status_bar_paint: red TNC in the status row while on"),
@@ -170,7 +172,7 @@ def test(e, m, fw):
     tx_and_rest(e, m, fw, s, posts, events, saves, arms, sent, REC, RS, ITEMS, c, tn, lbl)
     return r + "; TNC: menu row on the real vis->ID map (ana/dig, BT), " + \
         ("board frames->KISS (escapes, 242 B, bad CRC dropped, off = nothing)" if hw else
-         "RX->KISS (escapes, 300 B frame)") + ", KISS->CSMA->stock prepare+bit pump->HDLC == frame+FCS " \
+         "RX->KISS (escapes, 300 B frame)") + ", BLE KISS (+DATA:00, RX + 20B AT+DATA=00, TX, USB unplugged), KISS->CSMA->stock prepare+bit pump->HDLC == frame+FCS " \
         "(2 packets, TXDELAY), freq/preamble restored, offset refused, icon, EXIT; mode: dual watch/digital " \
         "off and back, persisted, restored at boot, status row"
 
@@ -381,3 +383,76 @@ def tx_and_rest(e, m, fw, s, posts, events, saves, arms, sent, REC, RS, ITEMS, c
     arms.clear()
     e.call(s["tnc_rx_arm"], fw["usb_cdc_handle"])
     assert arms == [fw["usb_cdc_handle"]] and e.r32(fw["usb_rx_pending_len"]) == 8, "TNC off: stock link untouched"
+
+    # --- BLE KISS transport (service 0xFFE1: +DATA:00, RX and AT+DATA=00, TX, even with USB unplugged!)
+    bt_tx, bt_parse, sem_ops = bytearray(), [], []
+    e.stub(fw["uart4_send_byte"], lambda e: bt_tx.append(e.arg(0) & 0xFF))
+    e.stub(fw["bt_parse_at_response"], lambda e: bt_parse.append(1))
+    e.stub(fw["OSSemPend"], lambda e: sem_ops.append(("P", e.arg(0))) or e.w8(e.arg(2), 0))
+    e.stub(fw["OSSemPost"], lambda e: sem_ops.append(("V", e.arg(0))) or 0)
+    e.w32(fw["bt_uart4_tx_sem"], 0x2000BEEF)
+    e.w8(fw["bt_module_ok"], 1)
+    e.w8(RS + 0xB1, 1)                                # BT enabled
+    e.w8(fw["usb_dev_state"], 0)                      # USB unplugged!
+    e.w8(t + 17, 2); e.call(s["tnc_p3"])              # TNC ON
+
+    # 1. BLE RX (20-byte chunked +DATA:00,<len>\r\n<payload>) -> reassembled KISS frame -> RF TX!
+    bt_frame = kiss(0x00, t1)
+    for i in range(0, len(bt_frame), 20):
+        chunk = bt_frame[i:i + 20]
+        msg = ("+DATA:00,%02d\r\n" % len(chunk)).encode() + chunk
+        e.write(fw["bt_rxbuf"], msg)
+        e.w8(fw["bt_rx_len"], len(msg))
+        e.call(s["tnc_bt_rx"])
+    assert len(bt_parse) == (len(bt_frame) + 19) // 20, "stock AT cleanup must still run"
+    posts.clear()
+    e.w8(fw["rf_tx_active"], 0); e.w8(fw["sig_seq_state"], 0); e.w8(fw["ana_sq_open"], 0)
+    e.w32(fw["rx_freq_a"], 14439000); e.w32(fw["tx_freq_a"], 14439000)
+    for _ in range(120):
+        e.call(s["tnc_p3"])
+        if 0x16 in posts:
+            e.call(s["tnc_prepare"])
+            assert e.read(fw["aprs_tx_frame"] + 1, len(t1)) == t1, "BLE KISS TX payload mismatch"
+            e.w8(fw["sig_seq_state"], 0)
+            e.call(s["tnc_p3"])
+            break
+    else:
+        raise AssertionError("BLE KISS frame never keyed TX")
+
+    # 2. RF RX with USB unplugged -> streamed out UART4 in <=20-byte AT+DATA=00,<len>\r\n chunks!
+    bt_tx.clear(); sem_ops.clear()
+    if m.get("hw_aprs"):
+        full = b"+APRS:~" + t2 + struct.pack("<H", A.crc16_x25(t2)) + b"~\0"
+        e.write(fw["aprs_rx_frame"], full)
+        e.w8(fw["aprs_rx_frame_len"], len(t2) + 6)
+        e.w8(fw["aprs_rx_frame_ready"], 1)
+        e.call(s["aprs_p14"])
+    else:
+        e.w8(fw["ana_rx_audio_open"], 1); e.w8(fw["rf_tx_active"], 0)
+        e.w8(fw["tim6_audio_mode"], 5)
+        full_t2 = t2 + struct.pack("<H", A.crc16_x25(t2))
+        audio = [0.0] * 480 + A.modulate(full_t2, 9600, amp=0.45, noise=0.0) + [0.0] * 480
+        for v in audio:
+            e.w16(fw["adc_pc0_rx_audio"], min(255, max(0, int(128 + 120 * v))) << 4)
+            e.call(s["aprs_tim6"], 5)
+        e.call(s["aprs_p14"])
+    for _ in range(120):
+        e.call(s["tnc_p3"])
+    # Parse AT+DATA=00,NN\r\n<NN bytes> packets from UART4 and verify each chunk <= 20 B and unkiss == t2
+    raw_ble, pos, chunks = bytearray(), 0, 0
+    while pos < len(bt_tx):
+        assert bt_tx[pos:pos + 11] == b"AT+DATA=00,", bt_tx[pos:pos + 20]
+        n = int(bt_tx[pos + 11:pos + 13].decode())
+        assert 1 <= n <= 20 and bt_tx[pos + 13:pos + 15] == b"\r\n", (n, bt_tx[pos:pos + 16])
+        raw_ble += bt_tx[pos + 15:pos + 15 + n]
+        pos += 15 + n
+        chunks += 1
+    assert chunks >= 2 and unkiss(raw_ble) == [b"\x00" + t2], (chunks, unkiss(raw_ble))
+    assert sem_ops.count(("P", 0x2000BEEF)) == chunks and sem_ops.count(("V", 0x2000BEEF)) == chunks
+
+    # Clean exit via BLE KISS EXIT frame
+    ex = kiss(0x06, b"EXIT")
+    msg = ("+DATA:00,%02d\r\n" % len(ex)).encode() + ex
+    e.write(fw["bt_rxbuf"], msg); e.w8(fw["bt_rx_len"], len(msg))
+    e.call(s["tnc_bt_rx"]); e.call(s["tnc_p3"])
+    assert e.r8(t + 4) == 0, "BLE KISS EXIT did not turn TNC off"

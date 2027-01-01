@@ -105,6 +105,8 @@ struct state {
     volatile uint8_t sp_lo, sp_hi;/* spectrum columns measured since the last draw (lo > hi: none) */
     volatile uint8_t quick;       /* the coarse first sweep of a new view is running */
     uint8_t  npost;               /* measurements since the last renderer wake-up */
+    uint8_t  my_vis, my_id;       /* Main Menu row indices (chainable with tnc/sat/ais) */
+    const char *items[16];
 };
 #define S ((struct state *)MOD_RAM)
 #define STK ((uint32_t *)MOD_BOOT_RAM)   /* the scan task's stack: dead AppTaskStart stack, free after boot */
@@ -127,6 +129,11 @@ static const uint16_t PAL[16] = {
 extern void scope_next_key(void);
 extern void scope_next_ptt(void);
 extern void scope_next_render(void);
+extern uint32_t scope_next_menu_count(uint32_t n);
+extern void scope_next_menu_enter(uint32_t node, uint32_t redraw);
+extern uint32_t scope_next_icon(int x0, int y, int w, int h, int ix, int iy, uint32_t addr);
+
+static const char LBL_SCOPE[] = "Scope";
 
 /* ---------------- helpers ---------------- */
 static int running(void) { return S->magic == MAGIC && S->state == ST_RUN; }
@@ -567,7 +574,7 @@ static void scope_task(void *arg)
 /* ---------------- entry / exit / keys (task_p10) ---------------- */
 void scope_open(void)
 {
-    if (screen_id != 0 || rf_tx_active)
+    if ((screen_id != 0 && screen_id != 0x0Du) || rf_tx_active)
         return;
     if (S->magic != MAGIC || OSTCBPrioTbl[SCAN_PRIO] == 0) {   /* cold start or after a reset */
         uint8_t *p = (uint8_t *)S;
@@ -745,4 +752,100 @@ void scope_render(void)
     }
     OSSemPost(lcd_bus_sem);
     disp_dirty_bits = 0;
+}
+
+/* ---------------- Main Menu row ("Scope") & 16x16 waterfall icon ---------------- */
+static int is_our_menu(void)
+{
+    uint32_t id = S->my_id;
+    if (id < 12u || id >= 16u || (uintptr_t)list_items < 0x20000000u)
+        return 0;
+    return list_items[id] == LBL_SCOPE;
+}
+
+uint32_t scope_menu_count(uint32_t n)
+{
+    uint32_t c = scope_next_menu_count(n);
+    uint32_t id = menu_top_vis_to_id(c);
+    if (n > 12u || id < n || id >= 16u)
+        return c;
+    for (uint32_t i = 0; i < id; i++)
+        S->items[i] = list_items[i];
+    S->my_vis = (uint8_t)c;
+    S->my_id  = (uint8_t)id;
+    S->items[id] = LBL_SCOPE;
+    list_items = S->items;
+    return c + 1u;
+}
+
+void scope_menu_enter(uint32_t node, uint32_t redraw)
+{
+    if (!is_our_menu() || list_cursor != S->my_vis) {
+        scope_next_menu_enter(node, redraw);
+        return;
+    }
+    scope_open();
+}
+
+/* 16x16 spectrum + waterfall icon; '.' = row background */
+static const char SCOPE_ICON[16][17] = {
+    "................",
+    ".wwwwwwwwwwwwww.",
+    ".w.....r......w.",
+    ".w.....r...c..w.",
+    ".w..c.yry..c..w.",
+    ".w.cccyry.ccc.w.",
+    ".wccccyrycccccw.",
+    ".wwwwwwwwwwwwww.",
+    ".wbbggyrggbbggw.",
+    ".wbbgcyrcgbbcgw.",
+    ".wbccgyrgccbbbw.",
+    ".wbbcgyrcgbbbcw.",
+    ".wbbggyrggbbggw.",
+    ".wbbbbcybbbbbbw.",
+    ".wwwwwwwwwwwwww.",
+    "................",
+};
+
+static uint32_t scope_icon_px(char ch, uint32_t bg)
+{
+    switch (ch) {
+    case 'w': return 0xAD55u;
+    case 'b': return 0x001Fu;
+    case 'c': return 0x07FFu;
+    case 'g': return 0x07E0u;
+    case 'y': return 0xFFE0u;
+    case 'r': return 0xF800u;
+    default:  return bg;
+    }
+}
+
+static void scope_lcd_byte(uint32_t b)
+{
+    lcd_bus_put_byte(b);
+    GPIO_ResetBits(GPIOB, 0x2000u);
+    GPIO_SetBits(GPIOB, 0x2000u);
+}
+
+uint32_t scope_icon(int x0, int y, int w, int h, int ix, int iy, uint32_t addr)
+{
+    uint32_t r = scope_next_icon(x0, y, w, h, ix, iy, addr);
+    uint32_t off = addr - 0x1A0000u;
+    uint32_t want_slot = (uint32_t)(S->my_id - 1u) + (menu_icon_shift ? 1u : 0u);
+    if (!is_our_menu() || off >= 0x4000u || ((off & 0x1FFFu) >> 9) != want_slot)
+        return r;
+    uint32_t bg = (off & 0x2000u) ? 0x0254u : 0x0000u;
+    lcd_set_window((uint32_t)ix, (uint32_t)iy, (uint32_t)ix + 15u, (uint32_t)iy + 15u);
+    lcd_write_cmd(0x2Cu);
+    for (uint32_t x = 0; x < 16u; x++) {
+        GPIO_ResetBits(GPIOB, 0x1000u);
+        GPIO_SetBits(GPIOB, 0x0400u);
+        for (uint32_t yy = 0; yy < 16u; yy++) {
+            uint32_t c = scope_icon_px(SCOPE_ICON[yy][x], bg);
+            scope_lcd_byte(c >> 8);
+            scope_lcd_byte(c & 0xFFu);
+        }
+        GPIO_SetBits(GPIOB, 0x1000u);
+    }
+    return r;
 }
