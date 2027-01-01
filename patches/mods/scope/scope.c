@@ -1,165 +1,164 @@
-/* scope: on-radio spectrum waterfall for the band the radio is tuned to (VHF / mid / UHF).
+/* scope: signal finder. Sweeps a frequency range in 12.5 kHz steps, keeps a list of the signals it
+ * hears, and shows spectrum, peaks and a waterfall that knows its frequencies.
  *
- * Open:  assign key function 55 "Predicting" (a no-op in V4.00) to any PF/P key in the radio's key
- *        menu; this mod installs scope_open in key_fn_table[55]. Opens from the standby screen.
- * Keys:  knob CW/CCW (0x11/0x12) move the cursor (accelerated: fast turning moves up to 8 columns/detent); Up/Down (0x0F/0x10) waterfall speed (160/80/40/20
- *        measurements per row); P2 (0x14) zooms in x8 around the cursor, and at
- *        the finest level tunes the main VFO (RAM) to the cursor and exits; P1 (0x13) zooms out,
- *        exits at the full band; Exit (0x0E) exits; PTT exits (radio restored) and then transmits.
- * Screen (160x128, screen_id SCOPE_ID = 0x22, see the define for why exactly that value):
- *        y 0-15 span (or exact frequency at the finest level), y 16-43 spectrum of the latest
- *        sweep with cursor and zoom bracket, line at y 45, y 48-111 waterfall (newest on top: 64
- *        sweeps, or 32 drawn 2 px tall at 160 measurements per row), y 112-127 cursor frequency,
- *        dB and speed.
- *
- * Hooks (task_p10_keys_ui, task_p12_display): bl ui_key_handler -> scope_key, bl ptt_press ->
- * scope_ptt, bl ui_render -> scope_render. Each passes through to stock unless the scope is open.
- * Scanning runs in its own uC/OS task (priority SCAN_PRIO, created on first open) and drives the
- * AT1846S under at1846_bus_sem: write 0x29/0x2A, RX restart via 0x30, wait DWELL_MS (fast AGC 0x33,
- * RSSI averaging 2, timed on the DWT cycle counter), check the synthesizer readback, read RSSI
- * (median of 3). On open it loads the stock 12.5 kHz analog profile, so a 25 kHz channel (or a
- * dual-watch peek's profile) can't skew the readings. Drawing happens only in p12 under lcd_bus_sem
- * (the LCD shares PE7-14 with the keypad matrix). While open: dual watch and power save paused,
- * squelch thresholds maxed (0x49), the band's RX front end on. Stock RF re-entries (task_p7) can
- * reload a channel profile over the scope's setup mid-scan; measure() detects it on the 0x33 AGC
- * sentinel and re-arms. Exit restores through the stock path
- * (sides_reload_freqs + chan_apply + rf_cmd_post(1)), done by the scan task.
- * Integer only. Measurements behind the numbers: docs/rf.md (scanning, front ends). */
+ * Open:  key function 55 "Predicting" (a no-op in V4.00) on any PF/P key; scope_open goes into
+ *        key_fn_table[55]. Opens from the standby screen, on the narrowest range holding the frequency.
+ * Keys:  knob = cursor; Menu = next signal (held: forget all); # = listen; * = signal list; 0 = ignore the
+ *        signal; Up/Down = range; P2/P1 = zoom; Exit. While listening: Menu/Up/Down = other signal, knob =
+ *        +-2.5 kHz, P2 = put it in the VFO and leave, # or Exit = back to scanning.
+ * Structure: hooks in p10 (keys, PTT) and p12 (render); the sweep runs in its own task (SCAN_PRIO) under
+ *        at1846_bus_sem; drawing only in p12 under lcd_bus_sem. Exit restores through the stock path.
+ * Integer only. Why the numbers are what they are: OVERVIEW.md next to this file. */
 #include "fw.h"
 
 #define SCOPE_ID   0x22          /* ui_render paints nothing for it, and no code tests for it. NOT above
                                     0x22: radio_quiesce_for_pc treats any screen_id > 0x22 as PC programming
-                                    mode and freezes the OS (pc_mode_active). >= 0x21 pauses battery_monitor_step. */
+                                    mode and freezes the OS (pc_mode_active). >= 0x21 pauses battery_monitor_step
+                                    (volume knob, battery): mod.py patches that to 0x21 only. */
 _Static_assert(SCOPE_ID <= 0x22 && SCOPE_ID != 0x13 && SCOPE_ID != 0x21, "screen id collides with stock modes");
 #define FN_ID      55            /* key function "Predicting" */
 #define SCAN_PRIO  15
-#define DWELL_MS   15            /* RSSI settle after an RX restart with AGC_33 and averaging AVG: the floor
-                                    and strong carriers are true from ~6 ms, a +15 dB carrier only from ~13-15 ms
-                                    (single reads at 13 ms still 10 dB low now and then). Stock AGC is still
-                                    7 dB low on it at 27 ms; the old 20 ms dwell read it 8 dB low.
-                                    regprobe/README.md */
-#define EARLY_MS   7             /* adaptive dwell: first read. Empty channels and strong carriers are already
-                                    true here, so they stop; only readings between floor+EARLY_EMPTY and
-                                    floor+EARLY_STRONG (a weaker carrier still rising) wait for DWELL_MS.
-                                    Full sweeps: mean ~8 ms instead of 15, steady carriers (+11..+40 dB)
-                                    within +-3 dB of an 80 ms reference, ~11% of channels take the long wait */
-#define EARLY_EMPTY  2           /* dB above the running raw floor */
-#define EARLY_STRONG 18
-#define FLOOR_N    40            /* raw final readings kept for that floor (30th percentile) */
-#define AVG        2             /* AT1846S 0x5A[11:10] RSSI averaging while scanning (stock: 3) */
-#define AGC_33     0x44DD        /* AT1846S 0x33 ("AGC number") while scanning: the stock DMR-profile value.
-                                    With the analog profile's 0x4493 the AGC hunts after every RX restart
-                                    (floor +20 dB, carriers -15 dB at 5 ms; true only after ~27 ms). The stock
-                                    exit (profile reload) restores it. */
-#define CYC_PER_MS 120000u       /* SYSCLK 120 MHz (DWT cycle counter) */
-#define SPEEDS     4             /* row = COLS >> speed measurements; Up/Down change it */
-#define COLS       160
-#define ROWS       64            /* waterfall height in pixels */
-#define WF_ROWS    32            /* history rows, drawn 2 px tall */
-#define WF_BYTES   (WF_ROWS * COLS / 2)   /* one 4-bit level per column, at every speed */
-#define STACK_W    288           /* scan task, 1152 B in the boot-RAM slice (mod.py RAM_BOOT): the STOP path
-                                    runs stock chan_apply here (static worst case ~800 bytes plus exception
-                                    frames; measured high-water 328 B, hwtest.py). Zeroed at boot, painted at
-                                    task creation. */
-#define WF_Y       48
-#define SP_Y       16
-#define SP_H       28            /* spectrum y 16..43, separator line y 45 */
-#define SEP_Y      45
-#define FT_Y       112
-#define FINAL_SPAN 400000u       /* 10 Hz units (4 MHz): <= 25 kHz per column = finest level */
-#define SLOT       1250u         /* widest step between measured frequencies: the 12.5 kHz RX filter */
-#define ROT        7u            /* slot rotation stride per sweep (prime; the slot count is never a multiple) */
-#define STEP_TUNE  1250u         /* tune rounding: 12.5 kHz */
-#define DECAY      2             /* dB per sweep, peak hold where a step rotates through slots */
+#define STEP       1250u         /* 12.5 kHz, 10 Hz units: the wide filter hears +-8 kHz */
+#define FINE       250u          /* knob while listening: 2.5 kHz, on which every VHF and 12.5 kHz UHF channel lies */
+#define CATCH_MS   250u          /* spinning while listening: the first signal holds the knob this long */
+#define FAST_US    2000u         /* RSSI settle after a retune; 1.5 ms misses weak carriers at +5..+7 kHz */
+#define SLOW_US    3000u         /* recheck and centring reads */
+#define R30        0x7026u       /* 0x30: both 25 kHz filter bits, RX on. Bit 12 alone is 3 kHz off centre */
+#define AGC_33     0x44DDu       /* AGC that doesn't hunt; see disturbed() */
+#define SQ_SHUT    0x3FFFu       /* 0x49: squelch thresholds at the maximum */
+#define AVG_5A     0x0400u       /* 0x5A[11:9] = 2 (stock 6): RSSI averaging */
+#define CYC_PER_US 120u          /* DWT cycle counter */
+#define COLS       160u
+#define WF_ROWS    24u           /* drawn 2 px tall */
+#define NHITS      40u
+#define MIN_STEPS  80u           /* closest zoom: 1 MHz */
+#define PRIME      16u           /* readings that seed the noise floor of a new view */
+#define FL_UP      1             /* median tracker: 1/8 dB per reading */
+#define FL_AT      32u           /* fl0 is taken here: at step 0, a carrier on the first frequency raised it every pass */
+#define HOT        8             /* dB over the floor: worth a recheck */
+#define KEEP       7             /* ... still there on the recheck */
+#define GONE       5             /* a listed signal below this has stopped */
+#define NEW_S      2u            /* last heard this many clock seconds ago (1-2 s): another transmission, not a fade */
+#define ROW_MS     600u          /* shortest waterfall row: several passes share one on narrow views */
+#define HOLD_S     30u           /* peak trace; at least two passes */
+#define IDLE_S     600u          /* left alone this long it closes: no power save while it is open */
+#define REVISIT    16u           /* every so many steps, look at a recently heard signal */
+#define LIVE       16u           /* steps between live screen updates */
+#define YIELD      128u          /* steps between one-tick sleeps (the sweep spins, only idle runs below) */
+#define STACK_W    288           /* scan task, 1152 B boot RAM: the STOP path runs stock chan_apply on it */
 #define POST_BIT   0x40000000u   /* app_event_post bit for "scope changed" */
-#define MAGIC      0x31706353u   /* "Scp1" */
+#define MAGIC      0x35706353u   /* "Scp5": bump on any struct change (mod RAM survives resets) */
 
-enum { ST_IDLE, ST_RUN, ST_STOP, ST_HALT, ST_HALTED };   /* STOP: task restores; HALT: p10 does */
-enum { D_FULL = 1, D_ROW = 2, D_CUR = 4, D_COLS = 8 };   /* D_COLS: spectrum columns sp_lo..sp_hi only */
-#define QUICK      8             /* first sweep of a new view: one measurement per 8 columns, no waterfall row */
-#define POST_EVERY 4             /* live spectrum: wake the renderer every 4 measurements (~30 Hz) */
+#define SP_Y       14u
+#define SP_H       32u
+#define SC_Y       46u           /* frequency scale strip, 8 px */
+#define WF_Y       54u
+#define TX1_Y      103u
+#define TX2_Y      115u
+
+enum { ST_IDLE, ST_RUN, ST_STOP, ST_HALT, ST_HALTED, ST_LISTEN };   /* STOP: task restores; HALT: p10 takes over */
+enum { D_FULL = 1, D_LIVE = 2, D_ROW = 4, D_CUR = 8, D_TEXT = 16 };
+
+struct hit {                     /* 8 bytes */
+    uint32_t f : 18;             /* 2.5 kHz units */
+    uint32_t cnt : 7, peak : 6, lock : 1;     /* times heard, dB over the floor, ignored */
+    uint16_t last;               /* second last heard */
+    uint8_t  on : 1, now : 7;    /* on the air at the last look; dB over the floor then */
+    uint8_t  fl;                 /* noise floor there (raw RSSI) */
+};
+struct row { uint16_t vs, vn; uint8_t px[COLS / 2]; };   /* the view it was measured in; vn[15:14] = band */
 
 struct state {
     uint32_t magic;
-    volatile uint8_t state;       /* ST_* */
-    volatile uint8_t dirty;       /* D_* for the renderer */
-    volatile uint8_t to_standby;  /* exit: also return the screen to standby */
-    volatile uint8_t cursor;      /* column 0..COLS-1 */
-    volatile uint8_t level;
-    uint8_t  acquired, div, nrows, head;
-    uint8_t  saved_dw, saved_ps, col;
-    volatile uint32_t gen;        /* bumped by every zoom: the scan restarts its sweep */
-    volatile uint32_t start, span;/* view, 10 Hz units */
-    uint32_t lo, hi;              /* band, 10 Hz units */
-    volatile uint32_t tune;       /* != 0: tune the main VFO here on exit */
-    uint32_t row_gen, rows_done, v30;
-    int32_t  floor;               /* dB, smoothed noise floor (x4) */
-    uint8_t  cur[COLS];           /* latest sweep, dB (0 = no data); peak-held at coarse zoom */
-    uint8_t  hist[WF_BYTES];      /* 4-bit palette indices, ring of WF_ROWS full-width rows, newest at head */
-    volatile uint8_t speed;       /* 0..SPEEDS-1: each measurement covers 1 << speed columns */
-    uint16_t v5a;                 /* stock 0x5A (RSSI averaging), restored on exit */
-    uint8_t  fl_ring[FLOOR_N];    /* last raw final readings (not peak-held): the adaptive dwell's floor */
-    uint8_t  fl_n, fl_i;          /* fill count (reset on open and every new view), next slot */
-    uint32_t knob_t;              /* DWT cycle count at the last knob detent (knob acceleration) */
-    uint8_t  knob_dir;            /* its direction: 1 CW, 2 CCW */
-    volatile uint8_t sp_lo, sp_hi;/* spectrum columns measured since the last draw (lo > hi: none) */
-    volatile uint8_t quick;       /* the coarse first sweep of a new view is running */
-    uint8_t  npost;               /* measurements since the last renderer wake-up */
+    volatile uint8_t state, dirty, to_standby, acquired;
+    volatile uint8_t range, level, list, rearm;
+    uint8_t  div, band, saved_dw, saved_ps;
+    volatile uint32_t gen;       /* bumped by every view change: the sweep restarts */
+    uint32_t blo;                /* the band's step 0, 10 Hz units */
+    volatile uint16_t vs, vn;    /* view: first step and width in steps, from blo */
+    volatile uint32_t cursor;    /* 10 Hz units */
+    uint32_t tune;               /* != 0: put this into the main VFO on exit */
+    uint32_t row_gen, t_pass, t_row, knob_t, t0, tuned;
+    uint16_t pos, v5a, passes, sec;
+    int16_t  fl, fl0;            /* noise floor x8: running, and at the start of the view */
+    int8_t   p1, p2;             /* the previous two readings over the floor */
+    uint8_t  prime, fails, lastc, knob_dir, head, nrows, pass_s, rr, bad;
+    volatile uint8_t sp_lo, sp_hi, lvl, vol;   /* vol: the volume is shown in the bottom line */
+    uint8_t  cur[COLS] __attribute__((aligned(4)));   /* dB over the floor + 1, 0 = not measured. While listening: the record */
+    uint8_t  hold[COLS], hold_t[COLS];
+    struct hit hits[NHITS];      /* f = 0: free. Survives closing the scope */
+    struct row wf[WF_ROWS];
+    uint16_t shown[10];          /* what each text line shows (hash): 2 bottom lines, 8 list rows. 0 = redraw */
+    uint16_t t_key;              /* second of the last key, knob or volume turn */
 };
 #define S ((struct state *)MOD_RAM)
-#define STK ((uint32_t *)MOD_BOOT_RAM)   /* the scan task's stack: dead AppTaskStart stack, free after boot */
+#define STK ((uint32_t *)MOD_BOOT_RAM)
 _Static_assert(STACK_W * 4 <= MOD_BOOT_RAM_SIZE, "scan stack doesn't fit the boot-RAM slice");
 _Static_assert(sizeof(struct state) <= MOD_RAM_SIZE, "struct state doesn't fit the RAM slice");
-/* layout pinned for patches/mods/scope/mod.py (test reads the state by offset) */
-_Static_assert(__builtin_offsetof(struct state, gen) == 16 && __builtin_offsetof(struct state, start) == 20 &&
-               __builtin_offsetof(struct state, tune) == 36 && __builtin_offsetof(struct state, cur) == 56 &&
-               __builtin_offsetof(struct state, hist) == 216 && __builtin_offsetof(struct state, speed) == 2776 &&
-               __builtin_offsetof(struct state, sp_lo) == 2829 &&
-               __builtin_offsetof(struct state, quick) == 2831,
-               "struct state layout changed: update mod.py");
+_Static_assert(sizeof(struct hit) == 8 && sizeof(struct row) == 84, "packing");
+/* layout pinned for mod.py and the host tools, which read the state by offset */
+_Static_assert(__builtin_offsetof(struct state, gen) == 16 && __builtin_offsetof(struct state, vs) == 24 &&
+               __builtin_offsetof(struct state, cursor) == 28 && __builtin_offsetof(struct state, pos) == 60 &&
+               __builtin_offsetof(struct state, cur) == 88 && __builtin_offsetof(struct state, hits) == 568 &&
+               __builtin_offsetof(struct state, wf) == 888, "struct state layout changed: update mod.py");
+
+static const struct { char name[8]; uint32_t lo; uint16_t n; } RANGES[] = {
+    { "VHF",     13100000u, 3760 }, { "2M",   14400000u, 320 }, { "PS-V", 15000000u, 960 },
+    { "WX",      16200000u, 80 },   { "220",  20000000u, 6880 }, { "1.25M", 22200000u, 240 },
+    { "UHF",     39300000u, 14320 }, { "70CM", 42000000u, 2400 }, { "PS-U", 45000000u, 1600 },
+};
+#define NRANGES (sizeof RANGES / sizeof RANGES[0])
 
 static const uint16_t PAL[16] = {
-    0x0000, 0x0008, 0x0010, 0x0018, 0x001F, 0x021F, 0x041F, 0x05FF,
-    0x07FF, 0x07EF, 0x07E0, 0x5FE0, 0xAFE0, 0xFFE0, 0xFD20, 0xF800,
+    0x0000, 0x0010, 0x001F, 0x021F, 0x041F, 0x05FF, 0x07FF, 0x07EF,
+    0x07E0, 0x5FE0, 0xAFE0, 0xFFE0, 0xFE60, 0xFD20, 0xFA80, 0xF800,
 };
+#define CURSOR 0xF81Fu           /* magenta: the one strong colour PAL doesn't use */
+#define GLASS  4                 /* the cursor's smoked glass: columns either side of the line */
+#define UNSEEN 0x18C3u           /* waterfall outside what the row measured */
 
 /* chained hooks: the next mod's handler, or the stock function (modbuild.py "Hook chaining") */
 extern void scope_next_key(void);
 extern void scope_next_ptt(void);
 extern void scope_next_render(void);
 
+#define DEMCR      (*(volatile uint32_t *)0xE000EDFC)
+#define DWT_CTRL   (*(volatile uint32_t *)0xE0001000)
+#define DWT_CYCCNT (*(volatile uint32_t *)0xE0001004)
+
 /* ---------------- helpers ---------------- */
-static int running(void) { return S->magic == MAGIC && S->state == ST_RUN; }
+static int is_open(void) { return S->magic == MAGIC && (S->state == ST_RUN || S->state == ST_LISTEN); }
+static uint32_t secs(void) { return (OSTime / 200u) & 0xFFFF; }
+static uint32_t hit_f(const struct hit *h) { return h->f * 250u; }
+static uint32_t view_lo(void) { return S->blo + S->vs * STEP; }
 
-static uint32_t colfreq(uint32_t c)  /* centre of column c */
+static uint32_t col_of(uint32_t f)          /* COLS if outside the view */
 {
-    return S->start + (S->span * (2 * c + 1)) / (2 * COLS);
+    uint32_t lo = view_lo();
+    if (f < lo || f >= lo + S->vn * STEP) return COLS;
+    return (f - lo) / 10u * COLS / (S->vn * (STEP / 10u));
 }
 
-static uint32_t clamp_start(uint32_t centre, uint32_t span)
+static uint32_t level_of(int32_t o)         /* dB over the floor -> palette; noise stays black */
 {
-    uint32_t s = centre > span / 2 ? centre - span / 2 : 0;
-    if (s < S->lo) s = S->lo;
-    if (s + span > S->hi) s = S->hi - span;
-    return s;
+    int32_t v = o < 7 ? 0 : (o - 5) / 2;
+    return v > 15 ? 15 : (uint32_t)v;
 }
 
-static uint32_t col_of(uint32_t f)
+static int in_range(const struct hit *h)
 {
-    if (f <= S->start) return 0;
-    uint32_t c = (f - S->start) * COLS / S->span;
-    return c >= COLS ? COLS - 1 : c;
+    uint32_t lo = RANGES[S->range].lo, f = hit_f(h);
+    return h->f && f >= lo && f < lo + RANGES[S->range].n * STEP;
 }
 
-/* History layout: every row holds all COLS columns whatever the speed (coarser speeds repeat each
- * measurement across its columns, as cur[] does), so a speed change needs no conversion: old rows stay
- * as they were, new rows come at the new resolution. */
-_Static_assert(WF_ROWS * 2 == ROWS, "rows are drawn 2 px tall");
-
-static uint32_t level_of(uint32_t db)
+static struct hit *hit_near(uint32_t f, uint32_t tol)
 {
-    int32_t v = ((int32_t)db - (S->floor >> 2) + 2) / 3;
-    return v < 0 ? 0 : v > 15 ? 15 : (uint32_t)v;
+    struct hit *best = 0;
+    for (struct hit *h = S->hits; h < S->hits + NHITS; h++) {
+        uint32_t g = hit_f(h), d = g > f ? g - f : f - g;
+        if (h->f && d <= tol) { best = h; tol = d; }
+    }
+    return best;
 }
 
 /* ---------------- LCD (only from p12 inside scope_render, lcd_bus_sem held) ---------------- */
@@ -193,135 +192,263 @@ static void fill(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1, uint32_t c)
     px_end();
 }
 
-static char *put_mhz(char *p, uint32_t f, int dec)   /* f in 10 Hz units */
+static char *put_s(char *p, const char *s) { while (*s) *p++ = *s++; return p; }
+
+static char *put_u(char *p, uint32_t v)
 {
-    uint32_t mhz = f / 100000, frac = f % 100000, d = 10000;
-    char t[4];
+    char t[10];
     int n = 0;
-    do { t[n++] = (char)('0' + mhz % 10); mhz /= 10; } while (mhz);
+    do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v);
     while (n) *p++ = t[--n];
-    *p++ = '.';
-    for (int k = 0; k < dec; k++) { *p++ = (char)('0' + frac / d); frac %= d; d /= 10; }
     return p;
 }
 
-static void text(int y, const char *s)
+static char *put_mhz(char *p, uint32_t f, uint32_t dec)   /* f in 10 Hz units */
 {
+    uint32_t frac = f % 100000, d = 10000;
+    p = put_u(p, f / 100000);
+    *p++ = '.';
+    while (dec--) { *p++ = (char)('0' + frac / d); frac %= d; d /= 10; }
+    return p;
+}
+
+static char *put_age(char *p, const struct hit *h)
+{
+    uint32_t s = (S->sec - h->last) & 0xFFFF;
+    if (h->on) return put_s(p, "on air");
+    if (s < 100) { p = put_u(p, s); return put_s(p, "s ago"); }
+    p = put_u(p, s / 60);
+    return put_s(p, "m ago");
+}
+
+static void text(uint32_t slot, uint32_t y, const char *s, uint32_t color)   /* one 12 px line, 21 characters or so */
+{
+    if (slot < 10) {                              /* the same as last time: leave it alone */
+        uint32_t k = color + 1;
+        for (const char *q = s; *q; q++) k = k * 31 + (uint8_t)*q;
+        k = (k ^ k >> 16) & 0xFFFF;
+        if (!k) k = 1;
+        if (S->shown[slot] == k) return;
+        S->shown[slot] = (uint16_t)k;
+    }
     uint16_t fg = ui_fg_color, bg = ui_bg_color;
-    fill(0, y, COLS - 1, y + 15, 0);
-    ui_fg_color = 0xFFFF;
-    ui_bg_color = 0x0000;
-    lcd_text_centered(0, COLS - 1, y, 16, s, 0);
+    /* glyphs paint their background: clear only beside them, blanking the line first flickers */
+    uint32_t w = *s ? lcd_text_width(s, 12, 0xFF, 0) & 0xFFFF : 0, x = w < COLS ? (COLS - w) / 2 : 0;
+    if (!w || w > COLS) fill(0, y, COLS - 1, y + 11, 0);
+    else {
+        if (x) fill(0, y, x - 1, y + 11, 0);
+        if (x + w < COLS) fill(x + w, y, COLS - 1, y + 11, 0);
+    }
+    ui_fg_color = (uint16_t)color;
+    ui_bg_color = 0;
+    lcd_text_centered(0, COLS - 1, (int)y, 12, s, 0);
     ui_fg_color = fg;
     ui_bg_color = bg;
 }
 
 static void draw_header(void)
 {
-    char b[24], *p = b;
-    if (S->span <= FINAL_SPAN) {
-        p = put_mhz(p, colfreq(S->cursor), 4);
-    } else {
-        p = put_mhz(p, S->start, 3);
-        *p++ = '-';
-        p = put_mhz(p, S->start + S->span, 3);
-    }
-    *p++ = ' '; *p++ = 'M'; *p++ = 'H'; *p++ = 'z'; *p = 0;
-    text(0, b);
+    char b[32], *p = put_s(b, RANGES[S->range].name);
+    uint32_t lo = view_lo();
+    *p++ = ' '; *p++ = ' ';
+    p = put_mhz(p, lo, 2); *p++ = '-';
+    p = put_mhz(p, lo + S->vn * STEP, 2);
+    *p = 0;
+    text(~0u, 0, b, 0xFFFF);
 }
 
-static void draw_footer(void)
+static void draw_lines(void)                /* cursor / listening line, then the signal under it */
 {
-    char b[24], *p = b;
-    uint32_t c = S->cursor, db = S->cur[c];
-    p = put_mhz(p, colfreq(c), S->span <= FINAL_SPAN ? 4 : 3);
-    *p++ = ' '; *p++ = ' ';
-    if (db) {                                     /* RSSI register value (chip dB scale) */
-        if (db >= 100) *p++ = (char)('0' + db / 100);
-        if (db >= 10) *p++ = (char)('0' + db / 10 % 10);
-        *p++ = (char)('0' + db % 10);
-        *p++ = 'd'; *p++ = 'B';
-    } else {
-        *p++ = '-'; *p++ = '-';
-    }
-    *p++ = ' '; *p++ = ' '; *p++ = 'x';           /* waterfall speed (Up/Down) */
-    *p++ = (char)('0' + (1 << S->speed));
+    char b[32], *p = b;
+    int listening = S->state == ST_LISTEN;
+    struct hit *h = hit_near(S->cursor, STEP / 2);
+    uint32_t c = col_of(S->cursor), v = listening ? S->lvl : c < COLS ? S->cur[c] : 0;
+    if (!listening && h && h->on) v = h->now + 1u;
+    if (!listening && v <= 6 && !(h && h->on)) v = 0;              /* noise: a number that only jitters */
+    p = put_mhz(p, S->cursor, 4);
+    p = put_s(p, listening ? "  RSSI " : "  ");
+    if (v) {
+        if (!listening) { v--; *p++ = '+'; }
+        p = put_u(p, v);
+        if (!listening) p = put_s(p, "dB");
+    } else p = put_s(p, "--");
     *p = 0;
-    text(FT_Y, b);
+    text(0, TX1_Y, b, listening ? 0x07E0 : 0xFFFF);
+    p = b;
+    if (S->vol) {                                 /* finevol's level is finer than stock's 0-15 */
+        p = put_s(p, "volume "); p = put_u(p, vol_level_cur == 0xFF ? vol_level : vol_level_cur);
+    } else if (listening) p = put_s(p, "#:scan  P2:VFO");
+    else if (h) {
+        p = put_s(p, h->lock ? "ignored x" : "heard x"); p = put_u(p, h->cnt);
+        *p++ = ' '; *p++ = ' '; p = put_age(p, h);
+    } else {
+        uint32_t n = 0;
+        for (uint32_t i = 0; i < NHITS; i++) n += in_range(&S->hits[i]) && !S->hits[i].lock;
+        p = put_u(p, n);
+        p = put_s(p, " heard");
+        if (n) p = put_s(p, "  Menu:next");
+    }
+    *p = 0;
+    text(1, TX2_Y, b, h && h->on ? 0x07E0 : 0xC618);
 }
+
+/* a quarter of the way to white: 565 colour seen through the glass */
+static uint32_t tint(uint32_t c) { return c - (c >> 2 & 0x39E7u) + 0x39E7u; }
 
 static void draw_cols(uint32_t c0, uint32_t c1)
 {
-    uint32_t cur = S->cursor, half = S->span <= FINAL_SPAN ? 0 : COLS / 16;
+    uint8_t mark[COLS / 4];                 /* 2 bits per column: 1 = signal listed here, 3 = on the air */
+    uint32_t cc = col_of(S->cursor), hs = S->pass_s * 2u, live = S->state == ST_RUN;
+    if (hs < HOLD_S) hs = HOLD_S;
+    for (uint32_t i = 0; i < sizeof mark; i++) mark[i] = 0;
+    for (struct hit *h = S->hits; h < S->hits + NHITS; h++) {
+        uint32_t c = h->f && !h->lock ? col_of(hit_f(h)) : COLS;
+        if (c < COLS) mark[c / 4] |= (h->on ? 3u : 1u) << (c % 4 * 2);
+    }
     px_begin(c0, SP_Y, c1, SP_Y + SP_H - 1);
     for (uint32_t c = c0; c <= c1; c++) {
-        uint32_t db = S->cur[c], lv = db ? level_of(db) : 0, h = db ? (lv + 1) * SP_H / 16 : 0;
-        uint32_t edge = half && (c + half == cur || c == cur + half);
-        for (uint32_t y = 0; y < SP_H; y++) {
-            uint32_t col;
-            if (c == cur) col = 0xFFFF;
-            else if (SP_H - y <= h) col = PAL[lv];
-            else if (edge) col = 0x8410;
-            else col = 0x0000;
+        int32_t o = live && S->cur[c] ? S->cur[c] - 1 : 0, k = S->hold[c];
+        uint32_t m = mark[c / 4] >> (c % 4 * 2) & 3, lv = level_of(o);
+        if (((S->sec - S->hold_t[c]) & 0xFF) > hs) k = 0;
+        int32_t bar = o > 5 ? o - 4 : 0, pk = k >= HOT ? k - 4 : 0;
+        if (bar > (int32_t)SP_H - 4) bar = SP_H - 4;
+        if (pk > (int32_t)SP_H - 4) pk = SP_H - 4;
+        int32_t off = cc < COLS ? (int32_t)c - (int32_t)cc : COLS;
+        if (off < 0) off = -off;
+        for (int32_t y = SP_H - 1; y >= 0; y--) {   /* y = height above the base line */
+            uint32_t col = 0;
+            if (y >= (int32_t)SP_H - 3) col = m == 3 ? 0x07E0 : m ? 0xFD20 : 0;
+            else if (c == cc) ;                   /* the cursor: over bars and peaks, under the mark */
+            else if (y < bar) col = PAL[lv ? lv : 1];
+            else if (y < pk) col = y == pk - 1 ? 0xFFE0 : 0x3186;
+            if (c == cc && !col) col = CURSOR;
+            else if (off && off <= GLASS && !(m && y >= (int32_t)SP_H - 3)) {
+                col = tint(col);
+                if (off == GLASS) col = tint(col);        /* the edges a little brighter */
+            }
             px(col);
         }
     }
     px_end();
 }
 
-static void draw_spectrum(void) { draw_cols(0, COLS - 1); }
+/* 3x5 digits, 5 bits per column, top = bit 0 */
+static const uint16_t DIG[10] = { 0x7E3F, 0x43F2, 0x5EBD, 0x7EB5, 0x7C87, 0x76B7, 0x76BF, 0x1F21, 0x7EBF, 0x7EB7 };
 
-static void draw_waterfall(void)
+static void draw_scale(void)                /* ticks and MHz labels */
 {
-    px_begin(0, WF_Y, COLS - 1, WF_Y + ROWS - 1);
-    for (uint32_t c = 0; c < COLS; c++) {
-        for (uint32_t i = 0; i < ROWS; i++) {
-            uint32_t age = i >> 1, r = (S->head + WF_ROWS - age) % WF_ROWS;
-            uint32_t v = age < S->nrows ? (S->hist[r * (COLS / 2) + (c >> 1)] >> ((c & 1) * 4)) & 15 : 0;
-            px(PAL[v]);
+    static const uint32_t T[] = { 20000, 50000, 100000, 200000, 500000, 1000000, 2000000, 5000000 };
+    uint8_t m[COLS];
+    uint32_t lo = view_lo(), hi = lo + S->vn * STEP, k = 0;
+    for (uint32_t c = 0; c < COLS; c++) m[c] = 0;
+    while (k < 7 && T[k] / 10u * COLS / ((hi - lo) / 10u) < 28) k++;
+    for (uint32_t f = (lo + T[k] - 1) / T[k] * T[k]; f < hi; f += T[k]) {
+        uint32_t c = col_of(f), x = c;
+        char b[8], *e = T[k] % 100000 ? put_mhz(b, f, 1) : put_u(b, f / 100000);
+        m[c] |= 3;
+        x = x < 8 ? 0 : x - 8;
+        for (char *p = b; p < e; p++) {
+            if (*p == '.') { if (x < COLS) m[x] |= 0x80; x += 2; continue; }
+            for (uint32_t j = 0; j < 3; j++, x++)
+                if (x < COLS) m[x] |= (uint8_t)((DIG[*p - '0'] >> (5 * j) & 31) << 3);
+            x++;
         }
     }
+    px_begin(0, SC_Y, COLS - 1, SC_Y + 7);
+    for (uint32_t c = 0; c < COLS; c++)
+        for (uint32_t y = 0; y < 8; y++)
+            px(m[c] >> y & 1 ? 0xC618 : 0);
     px_end();
 }
 
-/* ---------------- RF (scan task; bus semaphore held around chip access) ---------------- */
-#define DEMCR      (*(volatile uint32_t *)0xE000EDFC)
-#define DWT_CTRL   (*(volatile uint32_t *)0xE0001000)
-#define DWT_CYCCNT (*(volatile uint32_t *)0xE0001004)
-
-/* Sleep most of the dwell (other tasks run), spin the last few ms on the cycle counter for an exact
- * DWELL_MS instead of rounding up to whole 5 ms ticks. Without a running counter (emulator) the
- * OS sleep alone is used. */
-static void dwell(uint32_t t0, uint32_t ms)
+/* colour level of screen column c in row r, drawn in the current view whatever view it was measured in:
+ * the strongest of the row's columns that fall into it. -1 = the row didn't measure there. */
+static int32_t row_level(const struct row *r, uint32_t c)
 {
-    uint32_t el = (DWT_CYCCNT - t0) / CYC_PER_MS;
-    if (ms >= el + 5)
-        OSTimeDly((ms - el) / 5);                 /* whole 5 ms ticks that fit (the first sleeps 0..5 ms),
-                                                     then spin; only idle runs below prio 15 */
-    uint32_t now = DWT_CYCCNT;
-    if (now == t0)
-        return;
-    while (DWT_CYCCNT - t0 < ms * CYC_PER_MS)
-        ;
+    uint32_t rn = r->vn & 0x3FFF, vn = S->vn;
+    if (r->vn >> 14 != S->band) return -1;
+    if (r->vs == S->vs && rn == vn) return r->px[c >> 1] >> ((c & 1) * 4) & 15;
+    int32_t a = (int32_t)(S->vs * COLS + c * vn) - (int32_t)(r->vs * COLS);    /* 1/160 steps from the row's start */
+    int32_t b = a + (int32_t)vn - 1;
+    int32_t c0 = a < 0 ? 0 : a / (int32_t)rn, c1 = b < 0 ? -1 : b / (int32_t)rn, v = -1;
+    if (c1 >= (int32_t)COLS) c1 = COLS - 1;
+    for (; c0 <= c1; c0++) {
+        int32_t x = r->px[c0 >> 1] >> ((c0 & 1) * 4) & 15;
+        if (x > v) v = x;
+    }
+    return v;
 }
+
+static void draw_waterfall(uint32_t c0, uint32_t c1, uint32_t rows)
+{
+    px_begin(c0, WF_Y, c1, WF_Y + rows * 2 - 1);
+    for (uint32_t c = c0; c <= c1; c++)
+        for (uint32_t i = 0; i < rows; i++) {
+            int32_t v = i < S->nrows ? row_level(&S->wf[(S->head + WF_ROWS - i) % WF_ROWS], c) : 0;
+            uint32_t col = v < 0 ? UNSEEN : PAL[v];
+            px(col); px(col);
+        }
+    px_end();
+}
+
+/* The list, in the order shown: on the air first, then most recent; ignored ones last. Returns the count. */
+static uint32_t sorted(uint8_t *ix)
+{
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < NHITS; i++) {
+        const struct hit *h = &S->hits[i];
+        if (!in_range(h)) continue;
+        uint32_t k = h->lock ? 0x20000u : h->on ? 0 : 1 + ((S->sec - h->last) & 0xFFFF), j = n++;
+        for (; j; j--) {
+            const struct hit *g = &S->hits[ix[j - 1]];
+            uint32_t q = g->lock ? 0x20000u : g->on ? 0 : 1 + ((S->sec - g->last) & 0xFFFF);
+            if (q < k || (q == k && g->f < h->f)) break;
+            ix[j] = ix[j - 1];
+        }
+        ix[j] = (uint8_t)i;
+    }
+    return n;
+}
+
+static void draw_list(void)
+{
+    uint8_t ix[NHITS];
+    uint32_t n = sorted(ix), sel = 0, top;
+    struct hit *cur = hit_near(S->cursor, STEP / 2);
+    for (uint32_t i = 0; i < n; i++) if (&S->hits[ix[i]] == cur) sel = i;
+    top = sel > 7 ? sel - 7 : 0;
+    for (uint32_t r = 0; r < 8; r++) {
+        char b[32], *p = b;
+        const struct hit *h = top + r < n ? &S->hits[ix[top + r]] : 0;
+        if (h) {
+            p = put_mhz(p, hit_f(h), 4);
+            p = put_s(p, " +"); p = put_u(p, h->on ? h->now : h->peak);
+            *p++ = ' '; p = h->lock ? put_s(p, "ignored") : put_age(p, h);
+        } else if (!n && r == 3) p = put_s(p, "nothing heard yet");
+        *p = 0;
+        text(2 + r, 16 + r * 13, b, h == cur && h ? 0xFFE0 : h && h->lock ? 0x7BEF : h && h->on ? 0x07E0 : 0xFFFF);
+    }
+}
+
+/* ---------------- RF (scan task; bus semaphore held around chip access) ---------------- */
 static void bus_take(void) { uint8_t e; OSSemPend(at1846_bus_sem, 0, &e); }
 static void bus_give(void) { OSSemPost(at1846_bus_sem); }
 
-/* Chip configuration for scanning: stock 12.5 kHz analog profile, fast AGC, max squelch thresholds,
- * band front end. Re-run when the stock RF path re-enters (see measure). */
+/* Chip configuration for scanning. Re-run when the stock RF path re-enters (see measure). */
 static void chip_setup(void)
 {
     bus_take();
-    at1846_profile_analog();                      /* 12.5 kHz analog profile (incl. the page-1 AGC table),
-                                                     whatever the channel or a dual-watch peek left loaded */
-    S->v30 = (at1846_read_reg(0x30) & 0xFFFF) & ~0x3000u;   /* 12.5 kHz filter/DSP band mode */
-    at1846_write_reg(0x5A, (S->v5a & ~0x0C00u) | (AVG << 10));
-    at1846_write_reg(0x33, AGC_33);               /* fast-settling AGC */
+    if (rf_tx_active) { bus_give(); return; }
+    at1846_profile_analog();                      /* 12.5 kHz analog profile incl. the page-1 AGC table, whatever
+                                                     the channel left loaded; then only the filters go wide */
+    at1846_write_reg(0x5A, (S->v5a & ~0x0E00u) | AVG_5A);
+    at1846_write_reg(0x33, AGC_33);
     at1846_write_reg(0x05, 0x8763);               /* normal reference mode (readback scale) */
-    at1846_write_reg(0x49, 0x3FFF);               /* squelch thresholds max: keep audio shut */
-    if (S->lo < 30000000u) { at1846_uhf_frontend_set(0); at1846_vhf_frontend_set(1); }
+    at1846_write_reg(0x49, SQ_SHUT);              /* squelch thresholds max: keep audio shut */
+    if (S->band < 2) { at1846_uhf_frontend_set(0); at1846_vhf_frontend_set(1); }
     else { at1846_vhf_frontend_set(0); at1846_uhf_frontend_set(1); }
     bus_give();
+    S->rearm = 0;
 }
 
 static void acquire(void)
@@ -332,30 +459,34 @@ static void acquire(void)
     radio_settings[0x0B] = 0;                     /* power save: sleeps the front ends */
     DEMCR |= 1u << 24;                            /* TRCENA, then the DWT cycle counter */
     DWT_CTRL |= 1u;
-    bus_take();                                   /* stock 0x5A (RSSI averaging): saved once, profile
-                                                     reloads don't rewrite it, so it must not be re-read */
+    bus_take();                                   /* stock 0x5A: saved once, profile reloads don't rewrite it */
     S->v5a = (uint16_t)at1846_read_reg(0x5A);
     bus_give();
-    chip_setup();
     S->acquired = 1;
+    S->rearm = 1;
+}
+
+static void unset_5a(void)                        /* the stock profile reload doesn't rewrite it */
+{
+    bus_take();
+    at1846_write_reg(0x5A, S->v5a);
+    bus_give();
 }
 
 static int main_is_vfo(void) { return radio_settings[0x15 + (radio_settings[0x2C] & 1)] == 1; }
 
-/* Give the radio back: settings, optional tune, stock retune (front end, filter, 0x49, profile).
- * A tune goes to the main VFO only: from channel mode the stock V/M toggle runs first (needs the
- * standby screen), and if the side is still not in VFO mode the tune is dropped rather than written
- * into a memory channel. No tune: the mode is left as it was. */
+/* Give the radio back: settings, optional tune, stock retune (front end, filter, 0x49, profile). A tune goes
+ * to the main VFO only: from channel mode the stock V/M toggle runs first (needs the standby screen), and if
+ * the side is still not in VFO mode the tune is dropped rather than written into a memory channel. */
 static void restore(void)
 {
     if (S->acquired) {
         radio_settings[0x2D] = S->saved_dw;
         radio_settings[0x0B] = S->saved_ps;
-        bus_take();
-        at1846_write_reg(0x5A, S->v5a);           /* the stock profile reload doesn't rewrite it */
-        bus_give();
+        unset_5a();
         S->acquired = 0;
     }
+    sides_reload_freqs();                         /* also points cur_chan_rec back at the real record */
     uint32_t t = S->tune;
     S->tune = 0;
     if (S->to_standby && screen_id == SCOPE_ID)
@@ -366,16 +497,15 @@ static void restore(void)
         uint8_t bcd[4];                           /* RX freq of the VFO record, RAM only */
         freq_10hz_to_bcd(t, bcd);
         for (int i = 0; i < 4; i++) cur_chan_rec[i] = bcd[i];
+        sides_reload_freqs();
     }
-    sides_reload_freqs();
     chan_apply();                                 /* DMR reconfig + RF retune (profile, 0x49, front end) */
     rf_cmd_post(1);
     app_event_post(0xFFFFFFFFu);
 }
 
-/* RX tracking-filter PWM for f, as stock rf_frontend_tune_from_tables computes it (same tables and
- * integer maths, clamped to the calibrated edges like the band-unlock patch). Without it the filter
- * stays parked at the VFO frequency and readings far from it are skewed. */
+/* RX tracking-filter PWM for f, as stock rf_frontend_tune_from_tables computes it (same tables and integer
+ * maths, clamped to the calibrated edges). Without it readings far from the VFO frequency are skewed. */
 static uint32_t interp(volatile uint16_t *t, uint32_t i, uint32_t frac)
 {
     return (t[i] + ((((uint32_t)(t[i + 1] - t[i]) & 0xFFFF) * frac) & 0xFFFF) / 10) & 0xFFFF;
@@ -399,7 +529,6 @@ static uint32_t track_pwm(uint32_t f)
     return i < 12 ? interp(rf_tune_cal_uhf, i, g / 100000u % 10) : rf_tune_cal_uhf[12];
 }
 
-/* One measurement at f (10 Hz units). Returns dB, 0 if the step was disturbed. */
 static uint32_t rssi3(void)                       /* median of 3 0x1B reads (drops a bus-glitch read) */
 {
     uint32_t a = at1846_read_reg(0x1B) >> 8 & 0xFF, b = at1846_read_reg(0x1B) >> 8 & 0xFF,
@@ -407,151 +536,294 @@ static uint32_t rssi3(void)                       /* median of 3 0x1B reads (dro
     return a > b ? (b > c ? b : (a > c ? c : a)) : (a > c ? a : (b > c ? c : b));
 }
 
-/* 30th percentile of the recent raw readings, 0 while fewer than 10 are known */
-static uint32_t raw_floor(void)
+/* Start receiving at f (10 Hz units); the RSSI settles while the caller does something else. */
+static void tune(uint32_t f)
 {
-    uint32_t n = S->fl_n, k = n * 3 / 10, below = 0;
-    if (n < 10)
-        return 0;
-    for (uint32_t v = 1; v < 256; v++) {          /* smallest v with more than k readings <= v */
-        for (uint32_t i = 0; i < n; i++)
-            below += S->fl_ring[i] == v;
-        if (below > k)
-            return v;
-    }
-    return 255;
-}
-
-static uint32_t measure(uint32_t f)
-{
-    uint32_t w = (f << 4) / 100, d = S->div;      /* reg 0x29/0x2A = f_kHz x 16 */
+    uint32_t w = (f << 4) / 100;                  /* reg 0x29/0x2A = f_kHz x 16 */
+    if (S->rearm) chip_setup();
     frontend_tune_pwm_write(track_pwm(f));        /* settles within the dwell */
     bus_take();
+    if (rf_tx_active) { bus_give(); return; }     /* a packet was keyed while we waited: the chip is the transmitter's */
     at1846_write_reg(0x29, w >> 16);
     at1846_write_reg(0x2A, w & 0xFFFF);
-    at1846_write_reg(0x30, S->v30 & ~0x20u);      /* the synthesizer takes the word on RX start */
-    at1846_write_reg(0x30, S->v30);
-    uint32_t t0 = DWT_CYCCNT;
+    at1846_write_reg(0x30, R30 & ~0x20u);         /* the synthesizer takes the word on RX start */
+    at1846_write_reg(0x30, R30);
+    S->t0 = DWT_CYCCNT;
+    S->tuned = f;
     bus_give();
-    dwell(t0, EARLY_MS);
+}
+
+/* Finish the measurement tune() started: raw RSSI once `us` have passed, 0 if it was disturbed. */
+/* Has the stock RF path re-entered (task_p7 rf_cmd_apply_lo: a key, a popup, or rf_pll_lock_watchdog looking while
+ * the synthesizer settles) and reloaded the channel? Bus held. 0x33 tells at once, except that the stock DMR
+ * profiles below 300 MHz hold the same value: hence the front-end switch, and the squelch the scope keeps shut. */
+static int disturbed(void)
+{
+    uint32_t fe = S->band < 2 ? 0x302u : 0x203u;
+    if ((at1846_read_reg(0x33) & 0xFFFF) != AGC_33 || (at1846_reg1f_shadow & 0x303u) != fe) return 1;
+    return S->pos % LIVE == 0 && ((at1846_read_reg(0x49) & 0xFFFF) != SQ_SHUT || (at1846_read_reg(0x1F) & 0x303u) != fe);
+}
+
+static uint32_t read_rssi(uint32_t us)
+{
+    uint32_t f = S->tuned, d = S->div, t0 = S->t0;
+    if (DWT_CYCCNT != t0)                         /* (the emulator's counter stands still) */
+        while (DWT_CYCCNT - t0 < us * CYC_PER_US)
+            ;
     bus_take();
-    uint32_t rb = ((at1846_read_reg(0x29) & 0xFFFF) << 16) | (at1846_read_reg(0x2A) & 0xFFFF);
-    uint32_t agc = at1846_read_reg(0x33) & 0xFFFF;
-    uint32_t m = rssi3();
+    if (rf_tx_active) { bus_give(); return 0; }
+    uint32_t lost = (uint32_t)disturbed(), m = rssi3(), rb = 0, hot = m * 8 >= (uint32_t)S->fl + HOT * 8;
+    if (hot) rb = (at1846_read_reg(0x29) & 0xFFFF) << 16 | (at1846_read_reg(0x2A) & 0xFFFF);
     bus_give();
-    /* readback = VCO/6 in 1/4424.6 kHz units: rb*6000 ~ f * div * 44246; tolerance 50 kHz */
-    uint64_t got = (uint64_t)rb * 6000u, want = (uint64_t)f * d * 44246u, tol = (uint64_t)5000u * d * 44246u;
-    if (got + tol < want || got > want + tol)
-        return 0;
-    /* Only the scope writes AGC_33, so anything else here means the stock RF path re-entered while
-     * open (task_p7 rf_cmd_apply_lo: a key, a popup, the squelch machinery) and reloaded a channel
-     * profile. Its slow AGC + 25k gain make every RSSI read high: re-arm and drop this measurement.
-     * The history stays (it was measured before the reload); only the raw floor starts over. */
-    if (agc != AGC_33) {
+    if (lost) {                                   /* set up again, drop this reading */
         chip_setup();
-        S->fl_n = 0;
         return 0;
     }
-    uint32_t fl = raw_floor();
-    if (!fl || (m > fl + EARLY_EMPTY && m < fl + EARLY_STRONG)) {   /* maybe a weaker carrier, still rising */
-        dwell(t0, DWELL_MS);
-        bus_take();
-        m = rssi3();
-        bus_give();
+    if (hot) {                                    /* on frequency? readback = VCO/6 in 1/4424.6 kHz units:
+                                                     rb*6000 ~ f * div * 44246; tolerance 50 kHz */
+        uint64_t got = (uint64_t)rb * 6000u, want = (uint64_t)f * d * 44246u, tol = (uint64_t)5000u * d * 44246u;
+        if (got + tol < want || got > want + tol)
+            return 0;
     }
-    S->fl_ring[S->fl_i] = (uint8_t)m;
-    S->fl_i = (uint8_t)((S->fl_i + 1) % FLOOR_N);
-    if (S->fl_n < FLOOR_N) S->fl_n++;
     return m ? m : 1;
 }
 
-static void finish_row(void)
+static uint32_t measure(uint32_t f, uint32_t us) { tune(f); return read_rssi(us); }
+
+static int32_t over(uint32_t raw, uint32_t fl)
 {
-    uint8_t hist[128];                            /* <= 160 samples per bin: fits a byte */
-    for (int i = 0; i < 128; i++) hist[i] = 0;
-    uint32_t n = 0;
-    for (int c = 0; c < COLS; c++)
-        if (S->cur[c] && S->cur[c] < 128) { hist[S->cur[c]]++; n++; }
-    if (n) {                                      /* 30th percentile = noise floor estimate */
-        uint32_t k = 0, want = n * 3 / 10, fl = 0;
-        while (fl < 127 && k + hist[fl] <= want) k += hist[fl++];
-        S->floor = S->rows_done ? (S->floor * 3 + (int32_t)fl * 4) / 4 : (int32_t)fl * 4;
+    int32_t o = (int32_t)raw - (int32_t)fl;
+    return o < 0 ? 0 : o > 63 ? 63 : o;
+}
+
+/* a reading of step i: spectrum, peak hold and the waterfall row being filled */
+static void paint(uint32_t i, int32_t o, int fresh)
+{
+    uint32_t vn = S->vn, x = i - S->vs, c0 = x * COLS / vn, c1 = ((x + 1) * COLS - 1) / vn, lv = level_of(o);
+    struct row *r = &S->wf[S->head];
+    if (x >= vn || c1 >= COLS) return;            /* a key changed the view just now (p10 preempts the sweep) */
+    for (uint32_t c = c0; c <= c1; c++) {
+        if ((fresh && (c0 != c1 || c != S->lastc)) || S->cur[c] < o + 1)
+            S->cur[c] = (uint8_t)(o + 1);         /* a column of several steps shows the strongest */
+        uint32_t hs = S->pass_s * 2u;
+        if (o >= S->hold[c] || ((S->sec - S->hold_t[c]) & 0xFF) > (hs < HOLD_S ? HOLD_S : hs)) {
+            S->hold[c] = (uint8_t)o;
+            S->hold_t[c] = (uint8_t)S->sec;
+        }
+        uint32_t sh = (c & 1) * 4;
+        if ((r->px[c >> 1] >> sh & 15u) < lv)
+            r->px[c >> 1] = (uint8_t)((r->px[c >> 1] & ~(15u << sh)) | lv << sh);
     }
+    if (fresh) S->lastc = (uint8_t)c1;
+    if (S->sp_lo > c0) S->sp_lo = (uint8_t)c0;
+    if (S->sp_hi < c1 || S->sp_lo > S->sp_hi) S->sp_hi = (uint8_t)c1;
+}
+
+static void new_row(void)
+{
     uint32_t h = (S->head + 1) % WF_ROWS;
-    uint8_t *row = &S->hist[h * (COLS / 2)];
-    for (uint32_t k = 0; k < COLS; k += 2) {
-        uint32_t a = S->cur[k], b = S->cur[k + 1];
-        row[k >> 1] = (uint8_t)((a ? level_of(a) : 0) | (b ? level_of(b) : 0) << 4);
-    }
+    struct row *r = &S->wf[h];
+    for (uint32_t i = 0; i < COLS / 2; i++) r->px[i] = 0;
+    r->vs = S->vs;
+    r->vn = (uint16_t)(S->vn | S->band << 14);
     S->head = (uint8_t)h;
     if (S->nrows < WF_ROWS) S->nrows++;
-    S->rows_done++;
+    S->t_row = OSTime;
     S->dirty |= D_ROW;
     app_event_post(POST_BIT);
 }
 
-/* One step of the current sweep. A step wider than the RX filter is split into slots of at most 12.5 kHz;
- * each sweep measures another one and peaks are held, so nothing falls between the measured frequencies
- * and steady stations fill in and stay. Steps within the filter are measured directly. */
-void scope_scan_step(void)
+static void hit_seen(struct hit *h, int32_t o)
 {
-    uint32_t g = S->gen;
-    if (g != S->row_gen) {
-        S->row_gen = g;
-        S->col = 0;
-        if (S->quick) {                           /* opened / zoomed: new view, fresh history */
-            S->fl_n = 0;                          /* and a fresh floor for the adaptive dwell */
-            S->nrows = 0;
-            S->head = 0;
-            S->rows_done = 0;                     /* cur[] stays: zoom() pre-filled it from the old view */
-        }                                         /* speed only: nothing to do, rows are full width */
+    /* it must have been found silent: `last` alone also gets old when nothing looked for a while */
+    if ((!h->cnt || (!h->on && ((S->sec - h->last) & 0xFFFF) >= NEW_S)) && h->cnt < 127) h->cnt++;
+    h->on = 1;
+    h->now = (uint8_t)o;
+    if (o > h->peak) h->peak = (uint32_t)o;
+    h->last = S->sec;
+}
+
+/* Where the carrier is: the wide filter's edges at +-7.5 kHz read the same only if it is centred. The
+ * difference is ~6.6 dB per kHz of offset. FM swings it, hence the averaging; out of range it saturates,
+ * hence two rounds. Returns 0 if the signal stopped meanwhile. */
+static uint32_t centre(uint32_t f, uint32_t fl)
+{
+    for (uint32_t k = 0; k < 2; k++) {
+        int32_t d = 0, sum = 0;
+        for (uint32_t j = 0; j < 4; j++) {
+            int32_t a = (int32_t)measure(f + 750, SLOW_US), b = (int32_t)measure(f - 750, SLOW_US);
+            d += a - b;
+            sum += a > b ? a : b;
+        }
+        if (sum < (int32_t)(fl + 3) * 4) return 0;
+        d = d * 100 / 26;                         /* 4 pairs x 6.6 dB per 100 (1 kHz) */
+        d = d > 450 ? 450 : d < -450 ? -450 : d;
+        f = (uint32_t)((int32_t)f + d);
     }
-    if (!S->acquired) acquire();
-    uint32_t q = S->quick, st = q ? QUICK : 1u << S->speed, c = S->col, w = S->span * st / COLS;
-    uint32_t n = (w + SLOT - 1) / SLOT;
-    if (n % ROT == 0) n++;                        /* else the rotation would visit only every 7th slot */
-    uint32_t f = S->start + S->span * c / COLS + w * (2 * ((S->rows_done * ROT + c / st) % n) + 1) / (2 * n);
-    uint32_t db = measure(f);
-    if (S->gen != g) return;                      /* zoomed / speed changed meanwhile: drop */
-    uint32_t v = db;
-    if (S->span > FINAL_SPAN || (n > 1 && S->rows_done)) {   /* peak hold with decay; at the finest level the
-                                                     first sweep replaces the blocky zoom/quick picture */
-        uint32_t p = S->cur[c] > DECAY ? S->cur[c] - DECAY : 0;
-        v = db > p ? db : p;
-    } else if (!db) {
-        v = S->cur[c];                            /* disturbed step: keep the last value */
+    return f;
+}
+
+/* a local maximum of the sweep at step i, o dB over the floor */
+static void candidate(uint32_t i, int32_t o)
+{
+    uint32_t f = S->blo + i * STEP, fl = (uint32_t)S->fl >> 3, m;
+    struct hit *h = hit_near(f, 800);
+    if (h) { hit_seen(h, o); return; }
+    m = measure(f, SLOW_US);
+    if (m < fl + KEEP) return;
+    if (over(m, fl) > o) o = over(m, fl);
+    uint32_t g = centre(f, fl);
+    if (g) f = g;
+    h = hit_near(f, 500);                         /* the edge of a neighbour that is listed already */
+    if (h) { hit_seen(h, o); return; }
+    for (struct hit *k = S->hits; k < S->hits + NHITS; k++) {   /* a free slot, else the longest silent */
+        if (!k->f) { h = k; break; }
+        if (!k->lock && !k->on && (!h || ((S->sec - k->last) & 0xFFFF) > ((S->sec - h->last) & 0xFFFF))) h = k;
     }
-    uint32_t e = c + st < COLS ? c + st : COLS;
-    for (uint32_t i = c; i < e; i++)
-        S->cur[i] = (uint8_t)v;
-    if (S->sp_lo > c) S->sp_lo = (uint8_t)c;      /* live spectrum: p12 draws just these columns */
-    if (S->sp_hi < e - 1 || S->sp_lo > S->sp_hi) S->sp_hi = (uint8_t)(e - 1);
-    S->dirty |= S->cursor >= c && S->cursor < e ? D_CUR : D_COLS;
-    S->col = (uint8_t)e;
-    if (S->col >= COLS) {
-        S->col = 0;
-        if (q) S->quick = 0;                      /* outline done: no waterfall row from the coarse pass */
-        else finish_row();
-    }
-    if (q || ++S->npost >= POST_EVERY) {
-        S->npost = 0;
-        app_event_post(POST_BIT);
+    if (!h) return;
+    h->f = (f + 125) / 250;
+    h->cnt = 0; h->peak = 0; h->lock = 0; h->on = 0;
+    h->fl = (uint8_t)fl;
+    hit_seen(h, o);
+    S->dirty |= D_TEXT;
+}
+
+/* between sweep steps: is a recently heard signal still there? */
+static void revisit(void)
+{
+    for (uint32_t n = 0; n < NHITS; n++) {
+        S->rr = (uint8_t)((S->rr + 1) % NHITS);
+        struct hit *h = &S->hits[S->rr];
+        if (!h->f || h->lock || ((S->sec - h->last) & 0xFFFF) > 10 || col_of(hit_f(h)) >= COLS) continue;
+        uint32_t g = S->gen, m = measure(hit_f(h), FAST_US);
+        if (!m || S->gen != g) return;
+        int32_t o = over(m, h->fl);
+        if (o >= KEEP) {
+            hit_seen(h, o);
+            paint((hit_f(h) - S->blo) / STEP, o, 0);
+        } else if (o < GONE) h->on = 0;
+        return;
     }
 }
 
+/* One step of the sweep (exported for the emulation test). */
+void scope_scan_step(void)
+{
+    uint32_t g = S->gen, v, i;
+    uint32_t s = secs();
+    if (s != S->sec) { S->sec = (uint16_t)s; S->dirty |= D_TEXT; app_event_post(POST_BIT); }
+    if (!S->acquired) acquire();
+    if (S->rearm) chip_setup();
+    if (g != S->row_gen) {                        /* new view */
+        S->row_gen = g;
+        S->pos = 0; S->prime = 0; S->fl = 0; S->fails = 0;
+        S->p1 = S->p2 = 0; S->lastc = 0xFF; S->pass_s = 0;
+        S->t_pass = OSTime;
+        new_row();
+    }
+    if (S->prime < PRIME) {                       /* noise floor at the start of the view: mean of 16 steps */
+        v = measure(view_lo() + S->prime * STEP, FAST_US);
+        if (!v || S->gen != g) return;
+        S->fl = (int16_t)(S->fl + v);             /* the sum, then x8 / 16 */
+        if (++S->prime == PRIME) S->fl = S->fl0 = S->fl / 2;
+        return;
+    }
+    i = S->vs + S->pos;
+    if (S->tuned != S->blo + i * STEP) tune(S->blo + i * STEP);     /* else the previous step has done it */
+    v = read_rssi(FAST_US);
+    S->tuned = 0;
+    if (S->gen != g) return;                      /* view changed meanwhile: drop */
+    if (!v && ++S->fails < 3) return;             /* disturbed: again */
+    /* the next step settles while this one is worked on; whatever measures in between (candidate, revisit)
+     * leaves another frequency in tuned, and that step then starts over */
+    int look = (S->pos + 1u) % REVISIT == 0 && S->vn > 400;
+    if (S->pos + 1u < S->vn && !look) tune(S->blo + (i + 1) * STEP);
+    S->fails = 0;
+    int32_t o = 0;
+    if (v) {
+        o = over(v, (uint32_t)S->fl >> 3);
+        S->fl = (int16_t)(S->fl + (v * 8 > (uint32_t)S->fl ? FL_UP : -FL_UP));
+        if (S->pos == FL_AT) S->fl0 = S->fl;      /* where the next pass starts */
+        paint(i, o, 1);
+    } else S->bad++;
+    if (S->pos && S->p1 >= HOT && S->p1 >= S->p2 && S->p1 > o)
+        candidate(i - 1, S->p1);
+    if (S->pos) {                                 /* a listed signal whose step has just gone by quietly */
+        int32_t q = S->p1 > S->p2 ? S->p1 : S->p2;
+        if (o < GONE && q < GONE) {
+            struct hit *h = hit_near(S->blo + (i - 1) * STEP, STEP / 2);
+            if (h) h->on = 0;
+        }
+    }
+    S->p2 = S->p1; S->p1 = (int8_t)o;
+    S->pos++;
+    if (look) revisit();
+    if (S->gen != g) return;
+    if (S->pos >= S->vn) {                        /* end of the pass */
+        if (S->p1 >= HOT && S->p1 >= S->p2) candidate(i, S->p1);
+        uint32_t dt = OSTime - S->t_pass;
+        S->pass_s = (uint8_t)(dt > 20000 ? 100 : (dt + 199) / 200);
+        S->t_pass = OSTime;
+        S->pos = 0; S->p1 = S->p2 = 0; S->lastc = 0xFF; S->passes++;
+        S->fl = S->fl0;
+        if ((OSTime - S->t_row) * 5 >= ROW_MS) new_row();
+    }
+    if (S->pos % LIVE == 0) {
+        S->dirty |= D_LIVE;
+        app_event_post(POST_BIT);
+    }
+    if (S->pos % YIELD == 0) OSTimeDly(1);
+}
+
+/* Listening is narrow, where stock's noise squelch is 10 dB tighter than on a 25 kHz channel: digital signals (noise
+ * reading 46-53) are seen but stay silent. So stock's 25 kHz threshold, 62 - 2 x level, but below what an empty channel
+ * reads (59). Checked at every reading: stock writes its own whenever it applies the channel. Bus held. */
+static void loosen_squelch(void)
+{
+    uint32_t l = ana_squelch_level_get(rf_side), up = 62u - 2u * l;
+    if (!l || l > 9) return;
+    if (up > 56) up = 56;
+    up = up << 7 | (up - 3u);
+    if ((at1846_read_reg(0x48) & 0xFFFF) != up) at1846_write_reg(0x48, up);
+}
+
+/* Left alone: close through the STOP path. Audio someone may be listening to counts as use. */
+static int idle(void)
+{
+    if (S->state == ST_LISTEN && ana_sq_open) S->t_key = (uint16_t)secs();
+    if (((secs() - S->t_key) & 0xFFFF) < IDLE_S) return 0;
+    S->to_standby = 1;
+    S->state = ST_STOP;
+    return 1;
+}
 
 /* One iteration of the scan task (exported for the emulation test). */
 void scope_service(void)
 {
     if (S->magic != MAGIC) { OSTimeDly(20); return; }
     if (S->state == ST_RUN) {
+        if (rf_tx_active && aprs_tx_on) {         /* a beacon or TNC packet: wait it out, then set the chip up again */
+            S->rearm = 1; S->tuned = 0;
+            OSTimeDly(4);
+            return;
+        }
         if (rf_tx_active) { S->to_standby = 1; S->state = ST_STOP; return; }
-        scope_scan_step();
+        if (!idle()) scope_scan_step();
     } else if (S->state == ST_STOP) {
         restore();
         S->state = ST_IDLE;
     } else if (S->state == ST_HALT) {
         S->state = ST_HALTED;                     /* between measurements: p10 may take over */
+    } else if (S->state == ST_LISTEN) {
+        OSTimeDly(10);
+        if (S->state != ST_LISTEN || idle()) return;
+        bus_take();
+        S->lvl = (uint8_t)(at1846_read_reg(0x1B) >> 8);
+        loosen_squelch();
+        bus_give();
+        S->sec = (uint16_t)secs();
+        S->dirty |= D_TEXT;
+        app_event_post(POST_BIT);
     } else {
         OSTimeDly(10);
     }
@@ -565,37 +837,103 @@ static void scope_task(void *arg)
 }
 
 /* ---------------- entry / exit / keys (task_p10) ---------------- */
+static void view(uint32_t level)                  /* zoom level around the cursor, inside the range */
+{
+    uint32_t rn = RANGES[S->range].n, n = rn >> (3 * level), rs = (RANGES[S->range].lo - S->blo) / STEP;
+    if (n < MIN_STEPS) n = MIN_STEPS;
+    uint32_t c = (S->cursor - S->blo) / STEP, s = c > rs + n / 2 ? c - n / 2 : rs;
+    if (s + n > rs + rn) s = rs + rn - n;
+    S->level = (uint8_t)level;
+    OSSchedLock();                                /* the two halves of the view change together */
+    S->vs = (uint16_t)s; S->vn = (uint16_t)n;
+    S->gen++;
+    OSSchedUnlock();
+    S->dirty |= D_FULL;
+}
+
+static void clear_trace(void)
+{
+    for (uint32_t c = 0; c < COLS; c++) S->cur[c] = S->hold[c] = 0;
+}
+
+/* The same frequencies in the new view: spectrum and peaks carry over. Zooming in would stretch a column into a slab
+ * that the peak trace holds for 30 s: there the peaks start again from the listed signals, at their frequencies. */
+static void rezoom(uint32_t level)
+{
+    uint8_t t[COLS];
+    uint8_t *a[3] = { S->cur, S->hold, S->hold_t };
+    uint32_t os = S->vs, on = S->vn;
+    view(level);
+    for (uint32_t k = S->state == ST_LISTEN; k < 3; k++) {   /* cur[] is the channel record then */
+        for (uint32_t c = 0; c < COLS; c++) {
+            int32_t x = (int32_t)(S->vs * COLS + c * S->vn + S->vn / 2) - (int32_t)(os * COLS);
+            t[c] = x >= 0 && x / (int32_t)on < (int32_t)COLS ? a[k][x / (int32_t)on] : 0;
+        }
+        for (uint32_t c = 0; c < COLS; c++) a[k][c] = S->vn < on ? 0 : t[c];
+    }
+    if (S->vn < on)
+        for (struct hit *h = S->hits; h < S->hits + NHITS; h++) {
+            uint32_t c = h->f && !h->lock && ((S->sec - h->last) & 0xFFFF) < HOLD_S ? col_of(hit_f(h)) : COLS;
+            if (c < COLS && h->peak > S->hold[c]) { S->hold[c] = h->peak; S->hold_t[c] = (uint8_t)h->last; }
+        }
+}
+
+static void set_range(uint32_t r)
+{
+    uint32_t lo = RANGES[r].lo, f = S->cursor;
+    S->range = (uint8_t)r;
+    S->band = lo < 20000000u ? 0 : lo < 30000000u ? 1 : 2;
+    S->blo = S->band == 0 ? 13100000u : S->band == 1 ? 20000000u : 39300000u;
+    S->div = S->band == 0 ? 6 : S->band == 1 ? 4 : 2;
+    if (f < lo || f >= lo + RANGES[r].n * STEP) S->cursor = lo + RANGES[r].n / 2 * STEP;
+    S->rearm = 1;                                 /* front end of the band */
+    clear_trace();
+    view(0);
+}
+
+/* is this mod built into the image? (a settings byte outlives the mod that wrote it) */
+static int in_image(const char *name)
+{
+    const uint8_t *e = (const uint8_t *)0x080E7800u + 16;       /* mod table (patches/modbuild.py): 32 B each, name first */
+    for (uint32_t n = *(const uint16_t *)0x080E780Au; n; n--, e += 32) {
+        uint32_t i = 0;
+        while (name[i] && e[i] == (uint8_t)name[i]) i++;
+        if (!name[i] && !e[i]) return 1;
+    }
+    return 0;
+}
+
 void scope_open(void)
 {
+    static const char *const NO_AIS[2] = { "AIS is on:", "no scope" }, *const NO_TNC[2] = { "TNC is on:", "no scope" };
+    uint32_t ais = tim6_audio_mode == 6, tnc = (radio_settings[0x54] & 1) && in_image("tnc");
     if (screen_id != 0 || rf_tx_active)
         return;
+    if (ais || tnc) {                             /* ais receiving, or tnc mode on (its settings byte): both need the
+                                                     receiver, dual watch and the channel their own way, so never both */
+        popup_desc = ais ? NO_AIS : NO_TNC;
+        ui_popup_show(0x12);
+        return;
+    }
     if (S->magic != MAGIC || OSTCBPrioTbl[SCAN_PRIO] == 0) {   /* cold start or after a reset */
         uint8_t *p = (uint8_t *)S;
-        for (uint32_t i = 0; i < __builtin_offsetof(struct state, speed); i++) p[i] = 0;
-        S->speed = 1;
+        for (uint32_t i = 0; i < sizeof *S; i++) p[i] = 0;
         S->magic = MAGIC;
     }
     if (S->state != ST_IDLE)
         return;
-    uint32_t f = radio_settings[0x2C] & 1 ? rx_freq_b : rx_freq_a;
-    if (f < 20000000u)      { S->lo = 13100000u; S->hi = 17800000u; S->div = 6; }
-    else if (f < 30000000u) { S->lo = 20000000u; S->hi = 28600000u; S->div = 4; }
-    else                    { S->lo = 39300000u; S->hi = 57200000u; S->div = 2; }
-    S->start = S->lo;
-    S->span = S->hi - S->lo;
-    S->level = 0;
-    S->fl_n = 0;
-    S->cursor = (uint8_t)col_of(f);
-    S->tune = 0;
-    S->to_standby = 0;
-    S->acquired = 0;
-    S->floor = 30 * 4;
-    if (S->speed >= SPEEDS) S->speed = 1;          /* default 80 measurements per row; kept between opens */
-    for (int c = 0; c < COLS; c++) S->cur[c] = 0;  /* last session's band is no guide */
+    uint32_t f = radio_settings[0x2C] & 1 ? rx_freq_b : rx_freq_a, r = 0;
+    for (uint32_t i = 0, n = 0xFFFF; i < NRANGES; i++)         /* the narrowest range that holds it */
+        if (f >= RANGES[i].lo && f < RANGES[i].lo + RANGES[i].n * STEP && RANGES[i].n < n) {
+            r = i;
+            n = RANGES[i].n;
+        }
+    S->sec = S->t_key = (uint16_t)secs();
+    for (uint32_t i = 0; i < NHITS; i++) S->hits[i].on = 0;
+    S->cursor = f;
+    S->tune = 0; S->to_standby = 0; S->acquired = 0; S->list = 0;
     S->sp_lo = 0xFF; S->sp_hi = 0;
-    S->npost = 0;
-    S->quick = 1;
-    S->gen++;
+    set_range(r);
     S->dirty = D_FULL;
     if (OSTCBPrioTbl[SCAN_PRIO] == 0) {
         for (int i = 0; i < STACK_W; i++) STK[i] = 0xA5A5A5A5u;    /* high-water mark: hwtest.py */
@@ -606,48 +944,140 @@ void scope_open(void)
     app_event_post(0x80000000u | POST_BIT);
 }
 
-/* Exit from p10 (P1 / Exit / tune / PTT): halt the scan task between measurements, then restore
- * here, in the key task, where the stock V/M toggle and screen changes belong. */
+static void halt(void)                            /* stop the scan task between measurements */
+{
+    if (S->state != ST_RUN) return;
+    S->state = ST_HALT;
+    for (int i = 0; i < 60 && S->state != ST_HALTED; i++)
+        OSTimeDly(1);                             /* a new signal's centring takes up to ~60 ms */
+}
+
+/* Exit from p10: halt the scan task, then restore here, in the key task, where the stock V/M toggle and
+ * screen changes belong. */
 static void exit_now(uint32_t tune)
 {
-    if (S->state == ST_RUN) {
-        S->state = ST_HALT;
-        for (int i = 0; i < 40 && S->state != ST_HALTED; i++)
-            OSTimeDly(1);                         /* <= one measurement (~10 ms) */
-    }
+    halt();
+    S->state = ST_HALTED;
     S->tune = tune;
     S->to_standby = 1;
     restore();
     S->state = ST_IDLE;
 }
 
-static void zoom(int in)
+/* Hear the cursor's frequency through the stock receive path, as a plain narrow FM channel with carrier
+ * squelch, whatever the channel is: the stock code gets a private copy of the channel record (cur[], unused
+ * while not scanning). The real record is never written; sides_reload_freqs points back at it. */
+static void listen(void)
 {
-    uint32_t centre = colfreq(S->cursor), span = S->span;
-    if (in) {
-        if (span <= FINAL_SPAN) {                 /* finest level: tune here and leave */
-            exit_now((centre + STEP_TUNE / 2) / STEP_TUNE * STEP_TUNE);
-            return;
-        }
-        S->level++;
-    } else {
-        if (S->level == 0) { exit_now(0); return; }
-        S->level--;
+    uint8_t *t = S->cur;
+    halt();
+    S->state = ST_HALTED;
+    unset_5a();
+    sides_reload_freqs();
+    for (uint32_t i = 0; i < 128; i++) t[i] = cur_chan_rec[i];
+    freq_10hz_to_bcd(S->cursor, t);
+    t[8] &= (uint8_t)~0x33u;                      /* analog, narrow */
+    t[9] = 0;                                     /* no CTCSS/DCS */
+    t[0x19] &= 0x0F;                              /* carrier squelch */
+    t[0x1A] &= 0x0F;                              /* no selective calling */
+    t[0x21] &= (uint8_t)~0x20u;                   /* no APRS receive: with its mute option the speaker stays off */
+    cur_chan_rec = t;
+    rx_freq_a = rx_freq_b = S->cursor;            /* past the region clamp: PTT is dead in here */
+    rf_chan_rec_select();
+    rf_freq_select_active();
+    chan_apply();
+    rf_cmd_post(1);
+    S->tuned = S->cursor;                         /* where retune() may start from */
+    S->lvl = 0;
+    S->state = ST_LISTEN;
+    S->dirty |= D_FULL;
+}
+
+/* The signal shown in f's column: on the air first, then the strongest. Zoomed out a column is up to 1.1 MHz wide, so the bar under the cursor is rarely at its frequency. */
+static struct hit *hit_in_col(uint32_t f)
+{
+    struct hit *best = 0;
+    uint32_t c = col_of(f), top = 0;
+    for (struct hit *h = S->hits; h < S->hits + NHITS; h++) {
+        uint32_t g = hit_f(h), v = 1u + h->peak + h->on * 64u;
+        if (!h->f || h->lock || col_of(g) != c) continue;
+        if (v > top) { top = v; best = h; }
     }
-    span = (S->hi - S->lo) >> (3 * S->level);     /* band / 8^level: exact both ways */
-    uint32_t o_start = S->start, o_span = S->span;
-    S->span = span;
-    S->start = clamp_start(centre, span);
-    S->cursor = (uint8_t)col_of(centre);
-    uint8_t carry[COLS];                          /* the new view drawn at once from the old sweep: blocky */
-    for (uint32_t c = 0; c < COLS; c++) {         /* zooming in, partial zooming out, then the scan sharpens it */
-        uint32_t f = colfreq(c);
-        carry[c] = f >= o_start && f < o_start + o_span ? S->cur[(f - o_start) * COLS / o_span] : 0;
+    return c < COLS ? best : 0;
+}
+
+/* From the sweep: the cursor sits on the 12.5 kHz grid, beside the signal it shows. */
+static void listen_here(void)
+{
+    struct hit *h = hit_near(S->cursor, STEP / 2);
+    if (!h || h->lock) h = hit_in_col(S->cursor);
+    if (h) S->cursor = hit_f(h);
+    S->t0 = 0;                                    /* the knob is free (see listen_key) */
+    listen();
+}
+
+/* Already listening, a little further: only the synthesizer moves, so the audio doesn't drop out as it does with
+ * a channel change. The squelch calibration goes by frequency, hence the full way every 2 MHz. */
+static void retune(void)
+{
+    uint32_t f = S->cursor, d = f > S->tuned ? f - S->tuned : S->tuned - f;
+    if (d > 200000u) { listen(); return; }
+    freq_10hz_to_bcd(f, S->cur);                  /* record and frequencies as listen() leaves them: stock may */
+    rx_freq_a = rx_freq_b = f;                    /* apply the channel again at any time */
+    rf_freq_select_active();
+    frontend_tune_pwm_write(track_pwm(f));
+    bus_take();
+    if (!rf_tx_active) {
+        uint32_t r = at1846_read_reg(0x30) & 0xFFFF;
+        at1846_set_freq(f);
+        at1846_write_reg(0x30, r & ~0x20u);       /* the synthesizer takes the word on RX start */
+        at1846_write_reg(0x30, r | 0x20u);
     }
-    for (uint32_t c = 0; c < COLS; c++) S->cur[c] = carry[c];
-    S->quick = 1;
+    bus_give();
+}
+
+static void resume(void)
+{
+    S->state = ST_HALTED;
+    sides_reload_freqs();
+    chan_apply();                                 /* without it the DMR baseband, left in analog, reports a call */
+    rf_cmd_post(1);                               /* on a digital channel, and the call screen closes the scope */
+    for (uint32_t c = 0; c < COLS; c++) S->cur[c] = 0;
+    S->rearm = 1;
+    if (col_of(S->cursor) >= COLS) view(S->level);
     S->gen++;
-    S->dirty = D_FULL;
+    S->state = ST_RUN;
+    S->dirty |= D_FULL;
+}
+
+/* move the cursor to another signal: by frequency on the scan page, in list order on the list page */
+static void next_hit(int up)
+{
+    uint8_t ix[NHITS];
+    uint32_t n = sorted(ix), best = 0, wrap = 0, k = 0;
+    if (S->list) {
+        if (!n) return;
+        struct hit *cur = hit_near(S->cursor, STEP / 2);
+        for (k = 0; k < n && &S->hits[ix[k]] != cur; k++) ;
+        k = k == n ? 0 : up ? (k + 1 < n ? k + 1 : 0) : (k ? k - 1 : n - 1);
+        best = hit_f(&S->hits[ix[k]]);
+    } else {
+        for (; k < n; k++) {
+            uint32_t f = hit_f(&S->hits[ix[k]]);
+            if (S->hits[ix[k]].lock) continue;
+            if (up ? f > S->cursor && (!best || f < best) : f < S->cursor && f > best) best = f;
+            if (!wrap || (up ? f < wrap : f > wrap)) wrap = f;
+        }
+        if (!best) best = wrap;
+        if (!best) return;
+    }
+    S->cursor = best;
+    if (col_of(best) >= COLS) rezoom(S->level);
+}
+
+static void zoom(int in)                          /* stops at both ends: a press too many mustn't listen or leave */
+{
+    if (in ? S->vn > MIN_STEPS : S->level != 0) rezoom(in ? S->level + 1u : S->level - 1u);
 }
 
 static void install(void)
@@ -656,17 +1086,52 @@ static void install(void)
         key_fn_table[FN_ID] = scope_open;
 }
 
-/* Knob acceleration: detents in the same direction less than 120/60/30 ms apart move the cursor 2/4/8
- * columns (one fast spin crosses the 160 columns in ~25 detents); a slow turn or a reversal is 1 column.
- * Timed on the DWT cycle counter (running once the scan task has started; 0 = not running: 1 column). */
+/* Knob acceleration: detents in the same direction less than 120/60/30 ms apart count 2/4/8. Timed on the
+ * DWT cycle counter (0 = not running: 1). */
 static uint32_t knob_step(uint32_t dir)
 {
-    uint32_t now = DWT_CYCCNT, ms = (now - S->knob_t) / CYC_PER_MS, step = 1;
+    uint32_t now = DWT_CYCCNT, ms = (now - S->knob_t) / (CYC_PER_US * 1000u), step = 1;
     if (now != S->knob_t && dir == S->knob_dir)
         step = ms < 30 ? 8 : ms < 60 ? 4 : ms < 120 ? 2 : 1;
     S->knob_t = now;
     S->knob_dir = (uint8_t)dir;
     return step;
+}
+
+static void knob(uint32_t dir)                    /* whole columns, but never less than a step; lands on the grid */
+{
+    uint32_t lo = view_lo(), n = S->vn, per = n > COLS ? n / COLS : 1, d = knob_step(dir) * per,
+             i = S->cursor > lo ? (S->cursor - lo + STEP / 2) / STEP : 0, f;
+    i = dir == 1 ? i + d : i > d ? i - d : 0;
+    if (i >= n) i = n - 1;
+    f = S->cursor;
+    S->cursor = lo + i * STEP;
+    struct hit *h = hit_in_col(S->cursor);     /* onto the signal there, if that is further the same way */
+    if (h && (dir == 1 ? hit_f(h) > f : hit_f(h) < f)) S->cursor = hit_f(h);
+}
+
+static void listen_key(uint32_t k)
+{
+    uint32_t f = S->cursor;
+    if (k == 0x0C || k == 0x0E || k == 0x13) { resume(); return; }
+    if (k == 0x14) { exit_now(f); return; }
+    if (k == 0x0D || k == 0x0F) next_hit(1);
+    else if (k == 0x10) next_hit(0);
+    else if (k == 0x11 || k == 0x12) {            /* fine steps inside the range; stops at a listed signal on the way */
+        uint32_t n = knob_step(k - 0x10u);        /* t0: when this spin was caught. Spinning on means past the others too */
+        if (n == 1) S->t0 = 0;
+        else if (S->t0 && DWT_CYCCNT - S->t0 < CATCH_MS * 1000u * CYC_PER_US) return;
+        uint32_t up = k == 0x11, spun = S->t0, d = n * FINE, lo = RANGES[S->range].lo,
+                 g = up ? f / FINE * FINE + d : (f + FINE - 1) / FINE * FINE - d;
+        for (struct hit *h = S->hits; h < S->hits + NHITS; h++) {
+            uint32_t x = hit_f(h);
+            if (!spun && h->f && !h->lock && (up ? x > f && x <= g : x < f && x >= g)) { g = x; S->t0 = DWT_CYCCNT; }
+        }
+        if (g >= lo && g < lo + RANGES[S->range].n * STEP) S->cursor = g;
+        if (col_of(S->cursor) >= COLS) rezoom(S->level);
+    }
+    if (S->cursor == f) return;
+    if (k == 0x11 || k == 0x12) retune(); else listen();
 }
 
 void scope_key(void)
@@ -677,36 +1142,44 @@ void scope_key(void)
         S->state = ST_IDLE;                       /* the user pressed again, so do it here (p10) */
         return;
     }
-    if (!running() || screen_id != SCOPE_ID) {
+    if (!is_open() || screen_id != SCOPE_ID) {
         scope_next_key();
         return;
     }
     ui_activity_wake();                           /* stock does this first: backlight, power save */
-    switch (key_code) {
-    case 0x11: { uint32_t c = S->cursor + knob_step(1); S->cursor = (uint8_t)(c < COLS ? c : COLS - 1);
-                 S->dirty |= D_CUR; break; }
-    case 0x12: { uint32_t st = knob_step(2); S->cursor = (uint8_t)(S->cursor > st ? S->cursor - st : 0);
-                 S->dirty |= D_CUR; break; }
-    case 0x0F:                                    /* Up: faster waterfall (fewer, wider columns) */
-    case 0x10:                                    /* Down: slower, full resolution */
-        if (key_code == 0x0F ? S->speed + 1 < SPEEDS : S->speed > 0) {
-            S->speed = (uint8_t)(key_code == 0x0F ? S->speed + 1 : S->speed - 1);
-            S->gen++;
-            S->dirty = D_FULL;
-        }
+    S->t_key = (uint16_t)secs();
+    uint32_t k = key_code, rep = key_long_press;
+    struct hit *h = hit_near(S->cursor, STEP / 2);
+    S->dirty |= D_CUR;
+    if (rep && k != 0x0D) ;                       /* a held Up/Down repeats: one press, one change */
+    else if (S->state == ST_LISTEN) listen_key(k);
+    else switch (k) {
+    case 0x11: case 0x12:
+        if (S->list) next_hit(k == 0x11); else knob(k - 0x10);
         break;
-    case 0x14: zoom(1); if (S->state != ST_RUN) return; break;   /* P2 */
-    case 0x13: zoom(0); if (S->state != ST_RUN) return; break;   /* P1 */
-    case 0x0E: exit_now(0); return;               /* Exit */
+    case 0x0F: case 0x10:                         /* Up/Down: range, or the list's selection */
+        if (S->list) next_hit(k == 0x10);
+        else set_range((S->range + (k == 0x0F ? 1u : NRANGES - 1u)) % NRANGES);
+        break;
+    case 0x0D:                                    /* Menu: next signal; held: forget them all */
+        if (rep) { for (uint32_t i = 0; i < NHITS; i++) S->hits[i].f = 0; clear_trace(); S->dirty |= D_FULL; }
+        else next_hit(1);
+        break;
+    case 0x01: if (h) h->lock ^= 1; break;        /* 0: ignore this signal / take it back */
+    case 0x0B: S->list ^= 1; S->dirty |= D_FULL; break;          /* * */
+    case 0x0C: S->list = 0; listen_here(); break;      /* # */
+    case 0x14: if (S->list) { S->list = 0; listen_here(); } else zoom(1); break;   /* P2 */
+    case 0x13: if (S->list) { S->list = 0; S->dirty |= D_FULL; } else zoom(0); break;   /* P1 */
+    case 0x0E: if (S->list) { S->list = 0; S->dirty |= D_FULL; } else exit_now(0); break;   /* Exit */
     default: break;
     }
-    app_event_post(POST_BIT);
+    if (is_open()) app_event_post(POST_BIT);
 }
 
 void scope_ptt(void)
 {
     if (S->magic == MAGIC && S->state != ST_IDLE)
-        exit_now(0);                              /* scan halted, radio restored, then stock TX */
+        return;                                   /* no transmitting from the scope (side keys end in scope_key) */
     scope_next_ptt();
 }
 
@@ -714,7 +1187,8 @@ void scope_ptt(void)
 void scope_render(void)
 {
     install();
-    if (!running()) {
+    if (!is_open()) {
+        if (S->magic == MAGIC && S->state != ST_IDLE && screen_id == SCOPE_ID) return;   /* p10 at work */
         scope_next_render();
         return;
     }
@@ -727,21 +1201,27 @@ void scope_render(void)
     uint8_t e, d = S->dirty;
     S->dirty = 0;
     if (disp_dirty_bits & 0x80000000u) d |= D_FULL;
+    uint32_t vol = popup_id == 1;                 /* stock's volume popup: not painted in here, so say it in our words */
+    if (vol || S->vol) d |= D_TEXT;
+    if (vol) S->t_key = (uint16_t)secs();
+    S->vol = (uint8_t)vol;
     uint32_t lo = S->sp_lo, hi = S->sp_hi;        /* p12 preempts the scan task, never the reverse */
     S->sp_lo = 0xFF; S->sp_hi = 0;
     OSSemPend(lcd_bus_sem, 0, &e);
     if (d & D_FULL) {
         fill(0, 0, COLS - 1, 127, 0);
-        fill(0, SEP_Y, COLS - 1, SEP_Y, 0x8410);  /* line between spectrum and waterfall */
+        for (uint32_t i = 0; i < 10; i++) S->shown[i] = 0;
         draw_header();
-        draw_spectrum();
-        draw_waterfall();
-        draw_footer();
+    }
+    if (S->list) {
+        if (d & (D_FULL | D_CUR | D_TEXT)) draw_list();
     } else {
-        if (d & (D_ROW | D_CUR)) draw_spectrum();
-        else if ((d & D_COLS) && lo <= hi && hi < COLS) draw_cols(lo, hi);
-        if (d & D_ROW) draw_waterfall();
-        if (d & D_CUR) { draw_footer(); if (S->span <= FINAL_SPAN) draw_header(); }
+        if (d & D_FULL) draw_scale();
+        if (d & (D_FULL | D_CUR | D_ROW)) draw_cols(0, COLS - 1);
+        else if (lo <= hi && hi < COLS) draw_cols(lo, hi);
+        if (d & (D_FULL | D_ROW)) draw_waterfall(0, COLS - 1, WF_ROWS);
+        else if (lo <= hi && hi < COLS) draw_waterfall(lo, hi, 1);
+        if (d & (D_FULL | D_CUR | D_TEXT)) draw_lines();
     }
     OSSemPost(lcd_bus_sem);
     disp_dirty_bits = 0;

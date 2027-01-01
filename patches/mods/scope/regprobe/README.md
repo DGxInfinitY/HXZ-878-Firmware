@@ -3,7 +3,8 @@
 The scope's speed is set by how long the AT1846S's RSSI takes to read true after each retune (an RX
 restart). These scripts measure that over the debug channel, search the chip's registers for settings
 that shorten it, and check that a candidate is accurate, safe to leave and fully undone by the scope's
-exit. They were used to pick `AGC_33` and `DWELL_MS` in `../scope.c`. Register behaviour can differ
+exit. They were used to pick `AGC_33`; `ramsweep.py`, which times whole sweeps on the radio's own CPU, picked `R30`
+and `FAST_US` in `../scope.c`. Register behaviour can differ
 between chip batches (`rf_is_1846n`, "1846N" vs older), so re-run them on another radio before trusting
 those values there.
 

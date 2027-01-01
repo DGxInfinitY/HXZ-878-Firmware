@@ -1,22 +1,26 @@
-"""scope: on-radio spectrum waterfall of the current band; PF key function 55 opens it, P2/P1 zoom.
-Assign "Predicting" to a PF/P key in the radio's key menu. Knob = cursor, P2 = zoom in (finest level:
-tune VFO there), P1 = zoom out / exit, Exit = exit, PTT = exit and transmit."""
+"""scope: signal finder. Sweeps a range in 12.5 kHz steps, lists the signals it hears, shows spectrum, peaks and
+waterfall. PF key function 55 "Predicting" opens it. Keys: scope.c; how and why: OVERVIEW.md."""
+import os
 import struct
 
+from unicorn import UC_HOOK_MEM_WRITE
 from unicorn.arm_const import UC_ARM_REG_SP
 
 NAME = "scope"
-VERSION = 1
-RAM = 2840                        # struct state (2560 B waterfall history, floor ring)
-RAM_BOOT = 1152                   # scan task stack (dead AppTaskStart stack, free after boot); hwtest high-water 328 B
+VERSION = 2
+RAM = 2928                        # struct state (24 waterfall rows, 40 signals)
+RAM_BOOT = 1152                   # scan task stack (dead AppTaskStart stack, free after boot); see hwtest.py
 SOURCES = ["scope.c"]
 HOOKS = [
     dict(site=0x080124E2, orig="fef712fd", asm="bl {scope_key}", next="scope_next_key", stock="ui_key_handler",
          why="task_p10_keys_ui -> ui_key_handler: scope owns the keys while open; installs key_fn_table[55]"),
     dict(site=0x080124CE, orig="18f0d9fa", asm="bl {scope_ptt}", next="scope_next_ptt", stock="ptt_press",
-         why="task_p10_keys_ui -> ptt_press: hand the RF back (scan stopped, radio restored) before TX"),
+         why="task_p10_keys_ui -> ptt_press: PTT does nothing while the scope is open"),
     dict(site=0x080427E4, orig="fff7b8fb", asm="bl {scope_render}", next="scope_next_render", stock="ui_render",
          why="task_p12_display -> ui_render: draw the scope screen (0x22) under lcd_bus_sem"),
+    dict(site=0x0807BDDA, orig="00db", asm=".short 0xd100",
+         why="battery_monitor_step: skipped when screen_id >= 0x21 -> only at 0x21 (blt -> bne): volume knob and battery "
+             "check go on in the scope"),
     # Key function 55 "Predicting" (the scope's entry) is hidden by stock in every key picker and
     # scrubbed from the settings at load; these four byte patches make it selectable and keep it.
     dict(site=0x08050882, orig="3728", asm="cmp r0, #0xff",
@@ -29,15 +33,39 @@ HOOKS = [
          why="settings_sanitize -> keyfn_predicting_fixup: clears a long key when the short is 55, resets long 55 to Off"),
 ]
 
-# struct state offsets (pinned by _Static_assert in scope.c)
-O_STATE, O_DIRTY, O_STANDBY, O_CURSOR, O_LEVEL, O_ACQ, O_DIV, O_NROWS = 4, 5, 6, 7, 8, 9, 10, 11
-O_HEAD, O_HIST = 12, 216
-O_GEN, O_START, O_SPAN, O_LO, O_HI, O_TUNE, O_CUR = 16, 20, 24, 28, 32, 36, 56
-O_SPEED = 2776
-O_SP_LO, O_SP_HI, O_QUICK = 2829, 2830, 2831     # live-column range, quick-pass flag (struct tail)
-ST_IDLE, ST_RUN, ST_STOP, ST_HALT, ST_HALTED = 0, 1, 2, 3, 4
+# struct state offsets (pinned by _Static_assert in scope.c; hwtest.py and scopeview.py read them too)
+O_STATE, O_DIRTY, O_STANDBY, O_ACQ, O_RANGE, O_LEVEL, O_LIST = 4, 5, 6, 7, 8, 9, 10
+O_FL0 = 70
+O_GEN, O_VS, O_VN, O_CURSOR, O_POS, O_PASSES = 16, 24, 26, 28, 60, 64
+O_CUR, O_HOLD, O_HEAD, O_HITS, O_WF = 88, 248, 78, 568, 888
+NHITS, WF_ROWS = 40, 24
+ST_IDLE, ST_RUN, ST_STOP, ST_HALT, ST_HALTED, ST_LISTEN = range(6)
 SCOPE_ID = 0x22
-SIGNAL = 45_000_000               # 450.000 MHz, 10 Hz units
+RANGES = [("VHF", 13100000, 3760), ("2M", 14400000, 320), ("PS-V", 15000000, 960), ("WX", 16200000, 80),
+          ("220", 20000000, 6880), ("1.25M", 22200000, 240), ("UHF", 39300000, 14320), ("70CM", 42000000, 2400),
+          ("PS-U", 45000000, 1600)]
+BLO = lambda f: 13100000 if f < 20000000 else 20000000 if f < 30000000 else 39300000
+KNOB_CW, KNOB_CCW, UP, DOWN, MENU, EXIT, P1, P2, STAR, HASH, ZERO = 0x11, 0x12, 0x0F, 0x10, 0x0D, 0x0E, 0x13, 0x14, 0x0B, 0x0C, 1
+
+
+def hits(b):
+    """the signal list from its bytes: [dict(f, cnt, peak, lock, last, on, now)] (f in 10 Hz units)"""
+    out = []
+    for i in range(NHITS):
+        w, last, on, fl = struct.unpack_from("<IHBB", b, 8 * i)
+        if w & 0x3FFFF:
+            out.append(dict(f=(w & 0x3FFFF) * 250, cnt=w >> 18 & 127, peak=w >> 25 & 63, lock=w >> 31, last=last,
+                            on=on & 1, now=on >> 1, fl=fl, i=i))
+    return sorted(out, key=lambda h: h["f"])
+
+
+def response(d):
+    """RSSI lost d (10 Hz units) off a carrier with both 25 kHz filter bits set (measured with a HackRF)"""
+    pts = [(0, 0), (400, 0), (600, 2), (800, 9), (1000, 15), (1200, 21), (1400, 40), (99999999, 99)]
+    d = abs(d)
+    for (a, x), (b, y) in zip(pts, pts[1:]):
+        if d <= b:
+            return x + (y - x) * (d - a) / (b - a)
 
 
 CAL_VHF = [400 + 90 * i for i in range(39)]          # fake tracking-filter calibration tables
@@ -63,40 +91,36 @@ def bcd(f):
     return bytes(int(s[i:i + 2], 16) for i in range(0, 8, 2))
 
 
-def coverage_gap(e, S, fw, call, log, lo, hi, lvl, sp):
-    """Widest gap (10 Hz units) between the frequencies tuned in one full slot rotation of a view."""
-    span, st_ = (hi - lo) >> (3 * lvl), 1 << sp
-    start = lo + (hi - lo - span) // 2
-    e.w8(S + O_ACQ, 1); e.w8(S + O_DIV, 6 if lo < 20000000 else 4 if lo < 30000000 else 2)
-    e.w32(S + O_START, start); e.w32(S + O_SPAN, span); e.w32(S + O_LO, lo); e.w32(S + O_HI, hi)
-    e.w8(S + O_SPEED, sp); e.w8(S + O_QUICK, 0); e.w32(S + O_GEN, e.r32(S + O_GEN) + 1)
-    log["word"].clear()
-    n = -(-(span * st_ // 160) // 1250)
-    for _ in range((n + (n % 7 == 0)) * (160 // st_)):
-        call("scope_scan_step")
-    f = sorted(w * 100 / 16 for w in log["word"])
-    return max([2 * (f[0] - start), 2 * (start + span - f[-1])] + [b - a for a, b in zip(f, f[1:])])
-
-
 def test(e, m, fw):
     S, sy = m["ram"], m["syms"]
-    RS = fw["radio_settings"]
-    REC = 0x20010000                  # VFO record (main side)
-    MEM = 0x20010100                  # a memory channel record
+    RS, CHA, CHB = fw["radio_settings"], fw["chan_rec_a"], fw["chan_rec_b"]
     e.write(S, bytes(m["ram_len"]))
-    e.write(MEM, bcd(44612500) + bytes(60))
     for name, t in (("rf_tune_cal_vhf", CAL_VHF), ("rf_tune_cal_220", CAL_220), ("rf_tune_cal_uhf", CAL_UHF)):
         e.write(fw[name], struct.pack("<%dH" % len(t), *t))
     e.write(fw["key_fn_table"], bytes(4 * 112))
     e.write(fw["OSTCBPrioTbl"], bytes(4 * 64))
-    e.w32(fw["cur_chan_rec"], REC)
-    e.write(REC, bcd(14710500) + bytes(60))
-    e.w8(fw["screen_id"], 0); e.w8(fw["rf_tx_active"], 0)
+    e.w32(fw["cur_chan_rec"], CHA)
+    rec = bytearray(range(128)); rec[:4] = bcd(14552000); rec[8] = 0x11; rec[9] = 0x0F; rec[0x19] = rec[0x1A] = 0x35
+    e.write(CHA, rec)                                    # main side: a digital 25 kHz channel with tones
+    e.w8(fw["screen_id"], 0); e.w8(fw["rf_tx_active"], 0); e.w8(fw["key_long_press"], 0)
     e.w8(RS + 0x2C, 0); e.w8(RS + 0x15, 1); e.w8(RS + 0x2D, 1); e.w8(RS + 0x0B, 1)
+    clock = [200 * 1000.0]                               # OSTime, 5 ms ticks
+    e.w32(fw["OSTime"], int(clock[0]))
 
-    log = {k: [] for k in ("ukh", "render", "ptt", "wake", "post", "text", "reload", "apply", "cmd", "win",
-                           "task", "dly", "vhf", "uhf", "sem", "pwm", "vm", "prof", "word")}
-    chip = dict(word=0, wrong=0, regs={0x30: 0x7026, 0x5A: 0x0CDD, 0x33: 0x4495})   # main side: a 25 kHz channel
+    log = {k: [] for k in ("ukh", "render", "ptt", "wake", "post", "text", "reload", "apply", "cmd", "task", "dly", "vhf",
+                           "uhf", "sem", "pwm", "vm", "prof", "word", "sel")}
+    chip = dict(word=0, wrong=0, regs={0x30: 0x7026, 0x5A: 0x0CDD, 0x33: 0x4495})
+    texts = set()                                        # every (font height, text) drawn, checked for width at the end
+    air = {}                                             # carriers: frequency (10 Hz units) -> dB over the floor
+    floor = lambda f: 30 + (f - BLO(f)) // 1000000       # tilted 1 dB per 10 MHz
+    noise = [0, 2, -1, 1, 3, -2, 0, -1, 1, -3, 2, 0]
+    nn = [0]
+
+    def rssi():
+        f = chip["word"] * 100 / 16
+        nn[0] += 1
+        v = max([noise[nn[0] // 3 % 12]] + [a - response(f - c) for c, a in air.items()])
+        return int(round(floor(int(f)) + v))
 
     def rd(e):
         r = e.arg(0)
@@ -105,21 +129,29 @@ def test(e, m, fw):
             div = 6 if f_khz < 200000 else 4 if f_khz < 300000 else 2
             rb = int(round(f_khz * div / 6 * 4424.6)) + (5_000_000 if chip["wrong"] else 0)
             return rb >> 16 if r == 0x29 else rb & 0xFFFF
-        if r == 0x1B:
-            f10 = chip["word"] * 100 // 16
-            return (60 if abs(f10 - SIGNAL) < 1250 else 30) << 8
-        return chip["regs"].get(r, 0)
+        return rssi() << 8 if r == 0x1B else chip["regs"].get(r, 0)
+
+    key_after, wrote = [-1], []                          # a packet keys the transmitter at the n-th lock from now
+
+    def pend(e):
+        log["sem"].append(1)
+        if key_after[0] >= 0:
+            key_after[0] -= 1
+            if key_after[0] < 0: e.w8(fw["rf_tx_active"], 1); e.w8(fw["aprs_tx_on"], 1); wrote.clear()
 
     def wr(e):
         r, v = e.arg(0), e.arg(1)
+        wrote.append(r)
         chip["regs"][r] = v
         if r == 0x29: chip["word"] = (v << 16) | (chip["word"] & 0xFFFF)
         if r == 0x2A:
             chip["word"] = (chip["word"] & ~0xFFFF) | v
             log["word"].append(chip["word"])
+            clock[0] += 0.45                             # a step takes 2.25 ms
+            e.w32(fw["OSTime"], int(clock[0]))
 
     def cstr(a):
-        b = e.read(a, 32)
+        b = e.read(a, 40)
         return b[:b.index(0)].decode()
 
     def task(e):
@@ -128,40 +160,91 @@ def test(e, m, fw):
 
     def dly(e):
         log["dly"].append(e.arg(0))
-        if e.r8(S + O_STATE) == ST_HALT:          # p10 waiting: the scan task acknowledges the halt
-            e.w8(S + O_STATE, ST_HALTED)
+        if e.r8(S + O_STATE) == ST_HALT: e.w8(S + O_STATE, ST_HALTED)   # the scan task acknowledges
 
     vm_works = [True]
 
-    def vfo_mr(e):                                # stock V/M toggle: main side to VFO, record = VFO record
+    def vfo_mr(e):
         log["vm"].append(1)
-        if vm_works[0] and e.r8(fw["screen_id"]) in (0, 9):
-            e.w8(RS + 0x15, 1 - e.r8(RS + 0x15))
-            e.w32(fw["cur_chan_rec"], REC if e.r8(RS + 0x15) == 1 else MEM)
+        if vm_works[0]: e.w8(RS + 0x15, 1 - e.r8(RS + 0x15))
 
-    def f2b(e):
-        e.write(e.arg(1), bcd(e.arg(0)))
+    def reload(e):
+        log["reload"].append(1)
+        e.w32(fw["cur_chan_rec"], CHA)
 
+    # the LCD: windows and the WR strobe on GPIOB, data on PE7-14
+    fb = {}
+    lcd = dict(win=(0, 0, 0, 0), n=0, hi=0)
+
+    def window(e):
+        lcd.update(win=tuple(e.arg(i) for i in range(4)), n=0)
+        x0, y0, x1, y1 = lcd["win"]
+        assert x0 <= x1 < 160 and y0 <= y1 < 128, lcd["win"]
+
+    def strobe(u, acc, addr, size, val, _):
+        if val != 1 << 13: return
+        b = e.r32(0x4001180C) >> 7 & 0xFF
+        x0, y0, x1, y1 = lcd["win"]
+        n, lcd["n"] = lcd["n"], lcd["n"] + 1
+        if n & 1 == 0: lcd["hi"] = b; return
+        n >>= 1; h = y1 - y0 + 1
+        assert n < h * (x1 - x0 + 1), "more pixels than the window holds"
+        fb[x0 + n // h, y0 + n % h] = lcd["hi"] << 8 | b
+    e.u.hook_add(UC_HOOK_MEM_WRITE, strobe, begin=0x40010C14, end=0x40010C14)
+
+    def fe(sh, on):                                       # front-end switch: the chip's 0x1F and the stock shadow
+        v = e.r16(fw["at1846_reg1f_shadow"]) & ~(3 << sh) | (3 if on else 2) << sh
+        e.w16(fw["at1846_reg1f_shadow"], v); chip["regs"][0x1F] = v
     for n, fn in (("at1846_read_reg", rd), ("at1846_write_reg", wr),
                   ("ui_key_handler", lambda e: log["ukh"].append(1)), ("ui_render", lambda e: log["render"].append(1)),
-                  ("ptt_press", lambda e: log["ptt"].append(e.r8(S + O_STATE))), ("ui_activity_wake", lambda e: log["wake"].append(1)),
-                  ("app_event_post", lambda e: log["post"].append(e.arg(0))),
-                  ("lcd_text_centered", lambda e: None),
-                  ("lcd_set_window", lambda e: log["win"].append(tuple(e.arg(i) for i in range(4)))), ("lcd_write_cmd", lambda e: None),
-                  ("sides_reload_freqs", lambda e: log["reload"].append(1)), ("chan_apply", lambda e: log["apply"].append(1)),
+                  ("ptt_press", lambda e: log["ptt"].append((e.r8(S + O_STATE), e.r32(fw["cur_chan_rec"])))),
+                  ("ui_activity_wake", lambda e: log["wake"].append(1)), ("app_event_post", lambda e: log["post"].append(e.arg(0))),
+                  ("lcd_text_centered", lambda e: (log["text"].append((e.arg(2), e.arg(3), cstr(e.r32(e.u.reg_read(UC_ARM_REG_SP))))), texts.add(log["text"][-1][1:]))[1]),
+                  ("lcd_set_window", window), ("lcd_write_cmd", lambda e: None),
+                  ("sides_reload_freqs", reload), ("chan_apply", lambda e: log["apply"].append(e.r32(fw["cur_chan_rec"]))),
                   ("rf_cmd_post", lambda e: log["cmd"].append(e.arg(0))), ("OSTaskCreate", task), ("OSTimeDly", dly),
-                  ("OSSemPend", lambda e: log["sem"].append(("P", e.arg(0)))), ("OSSemPost", lambda e: log["sem"].append(("V", e.arg(0)))),
-                  ("at1846_profile_analog", lambda e: log["prof"].append(len(log["sem"]))),
-                  ("at1846_vhf_frontend_set", lambda e: log["vhf"].append(e.arg(0))),
-                  ("at1846_uhf_frontend_set", lambda e: log["uhf"].append(e.arg(0))),
-                  ("freq_10hz_to_bcd", f2b), ("key_pf_vfo_mr", vfo_mr),
-                  ("frontend_tune_pwm_write", lambda e: log["pwm"].append((chip["word"], e.arg(0))))):
+                  ("OSSemPend", pend), ("OSSemPost", lambda e: log["sem"].append(-1)),
+                  ("OSSchedLock", lambda e: None), ("OSSchedUnlock", lambda e: None),
+                  ("at1846_profile_analog", lambda e: log["prof"].append(sum(log["sem"]))),
+                  ("at1846_vhf_frontend_set", lambda e: (log["vhf"].append(e.arg(0)), fe(8, e.arg(0)))[1]),
+                  ("at1846_uhf_frontend_set", lambda e: (log["uhf"].append(e.arg(0)), fe(0, e.arg(0)))[1]),
+                  ("freq_10hz_to_bcd", lambda e: e.write(e.arg(1), bcd(e.arg(0)))), ("key_pf_vfo_mr", vfo_mr),
+                  ("rf_chan_rec_select", lambda e: log["sel"].append(1)), ("rf_freq_select_active", lambda e: log["sel"].append(2)),
+                  ("frontend_tune_pwm_write", lambda e: log["pwm"].append(e.arg(0)))):
         e.stub(fw[n], fn)
-    # lcd_text_centered(x0, x1, y, h, str, flag): str is the 5th argument, on the stack
-    e.stubs[fw["lcd_text_centered"] & ~1] = lambda e: log["text"].append(cstr(e.r32(e.u.reg_read(UC_ARM_REG_SP))))
 
     call = lambda name: e.call(sy[name])
     st = lambda: e.r8(S + O_STATE)
+    listed = lambda: hits(e.read(S + O_HITS, 8 * NHITS))
+    view = lambda: (BLO(cursor()) + e.r16(S + O_VS) * 1250, e.r16(S + O_VN))
+    cursor = lambda: e.r32(S + O_CURSOR)
+
+    def key(k, long=0):
+        e.w8(fw["key_code"], k); e.w8(fw["key_long_press"], long); call("scope_key"); e.w8(fw["key_long_press"], 0)
+
+    def passes(n=1):
+        """run the sweep to the end of the n-th pass from here; returns the measurements it took"""
+        end, a = (e.r16(S + O_PASSES) + n) & 0xFFFF, len(log["word"])
+        for _ in range(40000):
+            call("scope_scan_step")
+            if e.r16(S + O_PASSES) == end: return len(log["word"]) - a
+        raise AssertionError("the pass doesn't end")
+
+    def render(full=True):
+        log["text"].clear()
+        if full: e.w32(fw["disp_dirty_bits"], 0x80000000)
+        call("scope_render")
+        assert sum(log["sem"]) == 0, "semaphore unbalanced"
+        return [t for _, _, t in log["text"]]
+
+    def shot(name):
+        """D878_SCOPE_SHOTS=dir: the screen as a PPM plus its text lines"""
+        d = os.environ.get("D878_SCOPE_SHOTS")
+        if not d: return
+        rgb = b"".join(bytes(((c >> 11) * 255 // 31, (c >> 5 & 63) * 255 // 63, (c & 31) * 255 // 31))
+                       for y in range(128) for x in range(160) for c in [fb.get((x, y), 0)])
+        open(os.path.join(d, name + ".ppm"), "wb").write(b"P6 160 128 255\n" + rgb)
+        open(os.path.join(d, name + ".txt"), "w").write("".join("%d %d %s\n" % t for t in log["text"]))
 
     # 0. key pickers: ID 55 selectable for short and long keys, round trip consistent
     e.w8(fw["aprs_board_present"], 1)
@@ -177,219 +260,356 @@ def test(e, m, fw):
     assert log["ukh"] == [1] and log["render"] == [1], log
     assert e.r32(fw["key_fn_table"] + 4 * 55) & ~1 == sy["scope_open"] & ~1, "key_fn_table[55] not installed"
 
-    # 2. band selection from the main side's frequency
-    for f, lo, hi, div in ((14710500, 13100000, 17800000, 6), (22000000, 20000000, 28600000, 4),
-                           (44600000, 39300000, 57200000, 2)):
+    # 1a. the volume knob and the battery are read on the scope's screen too, still not in stock's mode 0x21
+    for scr, runs in ((0, 1), (SCOPE_ID, 1), (0x21, 0)):
+        e.w8(fw["screen_id"], scr); e.w32(fw["vol_knob_avg"], 0); e.w16(fw["adc_pc2_volume_knob"], 100)
+        e.call(fw["battery_monitor_step"])
+        assert e.r32(fw["vol_knob_avg"]) == 100 * runs, (scr, e.r32(fw["vol_knob_avg"]))
+    e.w8(fw["screen_id"], 0)
+
+    # 1b. refuses while the ais mod is receiving, with a message drawn by the stock popup painter
+    drawn = []
+    e.stub(fw["ui_popup_show"], lambda e: e.w8(fw["popup_id"], e.arg(0)))
+    e.stub(fw["ui_draw_text_centered"], lambda e: drawn.append(cstr(e.r32(e.u.reg_read(UC_ARM_REG_SP) + 8))))
+    e.w8(fw["tim6_audio_mode"], 6); call("scope_open")
+    assert e.r8(fw["screen_id"]) == 0 and st() == ST_IDLE and not log["task"] and e.r8(fw["popup_id"]) == 0x12
+    e.w32(fw["disp_dirty_bits"], 0x20000000); e.call(0x0804179A | 1)
+    assert drawn == ["AIS is on:", "no scope"], drawn
+    e.w8(fw["tim6_audio_mode"], 0); e.w8(fw["popup_id"], 0); e.w32(fw["disp_dirty_bits"], 0)
+    # same in TNC mode, but a settings byte left behind by an image that had the mod doesn't count
+    hdr, e_ = e.read(0x080E7800, 128), lambda *n: b"D878MODS" + struct.pack("<HHI", 1, len(n), 0) + b"".join(x.ljust(32, b"\0") for x in n)
+    e.w8(RS + 0x54, 0x81); e.write(0x080E7800, e_(b"ais", b"tnc")); drawn.clear(); call("scope_open")
+    assert e.r8(fw["screen_id"]) == 0 and st() == ST_IDLE and e.r8(fw["popup_id"]) == 0x12
+    e.w32(fw["disp_dirty_bits"], 0x20000000); e.call(0x0804179A | 1); assert drawn == ["TNC is on:", "no scope"], drawn
+    e.w8(fw["popup_id"], 0); e.w32(fw["disp_dirty_bits"], 0)
+    e.write(0x080E7800, e_(b"tncx", b"scope")); call("scope_open"); assert st() == ST_RUN and not e.r8(fw["popup_id"])
+    e.w8(RS + 0x54, 0); e.write(0x080E7800, hdr); log["task"].clear(); e.w32(fw["OSTCBPrioTbl"] + 4 * 15, 0)
+
+    # 2. opens on the narrowest range that holds the main side's frequency; out of every range: full VHF
+    for f, r in ((14552000, 1), (15100000, 2), (16255000, 3), (17000000, 0), (21000000, 4), (22350000, 5), (39500000, 6),
+                 (44600000, 7), (46256250, 8), (10000000, 0)):
         e.w32(fw["rx_freq_a"], f); e.w8(fw["screen_id"], 0); e.w8(S + O_STATE, ST_IDLE)
         call("scope_open")
-        assert e.r8(fw["screen_id"]) == SCOPE_ID and st() == ST_RUN
-        assert (e.r32(S + O_LO), e.r32(S + O_HI), e.r8(S + O_DIV)) == (lo, hi, div), hex(f)
-        cur = e.r8(S + O_CURSOR)
-        assert abs(lo + (hi - lo) * (2 * cur + 1) // 320 - f) <= (hi - lo) // 160, "cursor not on the current frequency"
+        assert e.r8(fw["screen_id"]) == SCOPE_ID and st() == ST_RUN and e.r8(S + O_RANGE) == r, (f, e.r8(S + O_RANGE))
+        assert view() == RANGES[r][1:] and (cursor() == f or r == 0), (f, view(), cursor())
     assert len(log["task"]) == 1 and log["task"][0][2] == 15, "scan task created once at prio 15"
     assert log["task"][0][1] == m["boot_ram"] + m["boot_len"] - 4, "task stack top in the boot-RAM slice"
 
-    # speed keys: default x2 (80 measurements per row); Up faster, Down slower, clamped 0..3
-    assert e.r8(S + O_SPEED) == 1
-    for k, want in ((0x0F, 2), (0x0F, 3), (0x0F, 3), (0x10, 2), (0x10, 1), (0x10, 0), (0x10, 0)):
-        e.w8(fw["key_code"], k); call("scope_key"); assert e.r8(S + O_SPEED) == want, (k, e.r8(S + O_SPEED))
+    def reopen(f):
+        e.w8(S + O_STATE, ST_IDLE); e.w8(fw["screen_id"], 0); e.w32(fw["rx_freq_a"], f); call("scope_open")
 
-    # 3a. quick first pass of a new view: 20 measurements, one per 8 columns, every column filled, no
-    # waterfall row, the renderer woken after each one and told which columns changed
-    assert e.r8(S + O_QUICK) == 1 and e.read(S + O_CUR, 160) == bytes(160), "open: quick pass, empty spectrum"
-    n0, p0 = len(log["pwm"]), log["post"].count(0x40000000)
-    call("scope_scan_step")
-    assert (e.r8(S + O_SP_LO), e.r8(S + O_SP_HI)) == (0, 7), "live range after the first quick step"
-    for _ in range(19):
-        call("scope_scan_step")
-    vals = e.read(S + O_CUR, 160)
-    assert len(log["pwm"]) - n0 == 20 and log["post"].count(0x40000000) - p0 == 20, (len(log["pwm"]) - n0,)
-    assert e.r8(S + O_QUICK) == 0 and e.r8(S + O_NROWS) == 0, "quick pass must not add a waterfall row"
-    assert all(vals[i] and vals[i] == vals[i - i % 8] for i in range(160)), vals
-    # 3. one full-resolution coarse sweep (UHF): radio taken over, a row lands in the waterfall; the
-    # renderer is woken every 4 measurements (live spectrum) and at the row's end
-    p0 = log["post"].count(0x40000000)
-    for _ in range(160):
-        call("scope_scan_step")
-    assert log["post"].count(0x40000000) - p0 >= 40, log["post"].count(0x40000000) - p0
+    # 3. a pass over 2 m: chip setup, every 12.5 kHz step measured, tracking filter as stock sets it, only real signals
+    # listed, at their real frequency whatever the 12.5 kHz grid
+    reopen(14552000)
+    air.update({14439000: 30, 14552000: 14, 14694000: 40, 14712750: 20, 14600000: 5})
+    log["word"].clear(); log["pwm"].clear(); log["prof"].clear()
+    n = passes()
     assert e.r8(RS + 0x2D) == 0 and e.r8(RS + 0x0B) == 0, "dual watch / power save not paused"
-    assert chip["regs"][0x49] == 0x3FFF and chip["regs"][0x05] == 0x8763
-    assert chip["regs"][0x5A] == 0x08DD, "RSSI averaging not set to 2 while scanning"
-    assert chip["regs"][0x33] == 0x44DD, "fast AGC (0x33) not set while scanning"
-    assert len(log["prof"]) == 1 and log["sem"][log["prof"][0] - 1][0] == "P", "analog profile not loaded under the bus semaphore"
-    assert chip["regs"][0x30] & 0x3000 == 0 and chip["regs"][0x30] & 0x20, "RX restart not in 12.5 kHz mode"
-    # adaptive dwell: early read (OSTimeDly(1)) every step; the long wait (OSTimeDly(3)) only while the floor is
-    # unknown (first 10 readings of a view): here every reading is the floor (30) or a strong carrier (60)
-    assert log["dly"].count(1) >= 160 and log["dly"].count(3) == 10, (log["dly"].count(1), log["dly"].count(3))
-    assert log["uhf"][-1] == 1 and log["vhf"][-1] == 0, "UHF front end not selected"
-    assert e.r8(S + O_NROWS) == 1 and 0x40000000 in log["post"]
-    vals = e.read(S + O_CUR, 160)
-    assert all(v == 30 or v == 60 for v in vals), vals
-    # tracking filter set before each synthesizer write, to the stock value for that frequency
-    assert len(log["pwm"]) >= 160
-    for (prev_word, v), (w, _) in zip(log["pwm"], log["pwm"][1:] + [(chip["word"], 0)]):
-        assert v == track_pwm(w * 100 // 16), (w, v, track_pwm(w * 100 // 16))
-    pend = [x for x in log["sem"] if x[0] == "P"]; post = [x for x in log["sem"] if x[0] == "V"]
-    assert len(pend) == len(post), "bus semaphore unbalanced"
+    R = chip["regs"]
+    assert (R[0x49], R[0x05], R[0x33], R[0x5A], R[0x30]) == (0x3FFF, 0x8763, 0x44DD, 0x04DD, 0x7026), R
+    assert log["prof"] == [1], "analog profile once, under the bus semaphore"
+    assert log["vhf"][-1] == 1 and log["uhf"][-1] == 0
+    words = {round(w * 100 / 16) for w in log["word"]}
+    assert words >= {14400000 + 1250 * i for i in range(320)}, "steps not measured"
+    assert all(v == track_pwm(w * 100 // 16) for v, w in zip(log["pwm"], log["word"])), "tracking filter"
+    H = listed()
+    assert [h["f"] for h in H] == [14439000, 14552000, 14694000, 14712750], H
+    assert all(h["on"] and h["cnt"] == 1 for h in H) and abs(H[2]["peak"] - 40) <= 4, H
+    assert n < 320 * 1.5, "%d measurements for 320 steps" % n
+    # still there a pass later: no duplicates, still one transmission each, few extra measurements
+    n = passes(3)
+    assert [h["cnt"] for h in listed()] == [1] * 4 and n <= 320 * 3 + 6, (n, listed())
 
-    # 3b. stock RF re-entry mid-scan (task_p7 reloads a channel profile over the scope's setup):
-    # detected on the 0x33 sentinel, chip config re-applied, history kept
-    chip["regs"][0x33] = 0x4495; chip["regs"][0x49] = 0x0E19; chip["regs"][0x3A] = 0x44C3
-    before = e.read(S + O_CUR, 160)
-    call("scope_scan_step")
-    assert chip["regs"][0x33] == 0x44DD and chip["regs"][0x49] == 0x3FFF, "stock reload not re-armed"
-    assert len(log["prof"]) == 2 and log["sem"][log["prof"][1] - 1][0] == "P", "re-arm not under the bus semaphore"
-    after = e.read(S + O_CUR, 160)                # the dropped step only decays its column (coarse peak hold)
-    assert e.r8(S + O_NROWS) == 1 and after[1:] == before[1:] and after[0] == before[0] - 2, "history lost or bad reading stored on re-arm"
-    pend = [x for x in log["sem"] if x[0] == "P"]; post = [x for x in log["sem"] if x[0] == "V"]
-    assert len(pend) == len(post), "bus semaphore unbalanced after re-arm"
+    # 3b. it stops: off, but listed, held in the peak trace, and in the waterfall; back again: heard twice
+    col = lambda f: (f - view()[0]) * 160 // (view()[1] * 1250)
+    del air[14694000]
+    passes(2)
+    h = [h for h in listed() if h["f"] == 14694000][0]
+    assert not h["on"] and e.r8(S + O_CUR + col(14694000)) - 1 < 6 and e.r8(S + O_HOLD + col(14694000)) >= 36, h
+    air[14694000] = 25
+    passes(2)
+    h = [h for h in listed() if h["f"] == 14694000][0]
+    assert h["on"] and h["cnt"] == 2 and h["peak"] >= 36, h
 
-    # speed x4: a row is 40 measurements, each filling 4 columns; the stored rows are untouched and the
-    # new row is full width too (each measurement repeated over its 4 columns)
-    hist0 = e.read(S + O_HIST, 80 * 2)
-    e.w8(fw["key_code"], 0x0F); call("scope_key"); e.w8(fw["key_code"], 0x0F); call("scope_key")
-    assert e.r8(S + O_SPEED) == 2
-    n0 = len(log["pwm"])
-    for _ in range(40):
-        call("scope_scan_step")
-    vals = e.read(S + O_CUR, 160)
-    assert len(log["pwm"]) - n0 == 40 and e.r8(S + O_NROWS) == 2, (len(log["pwm"]) - n0, e.r8(S + O_NROWS))
-    assert e.read(S + O_HIST + 80, 80) == hist0[80:], "speed change touched the waterfall"
-    new = e.read(S + O_HIST + 2 * 80, 80)
-    nib = [(new[k >> 1] >> ((k & 1) * 4)) & 15 for k in range(160)]
-    assert e.r8(S + O_HEAD) == 2 and all(nib[k] == nib[k - k % 4] for k in range(160)), nib
-    assert all(vals[i] == vals[i - i % 4] and vals[i] for i in range(160)), vals
-    for _ in range(2):
-        e.w8(fw["key_code"], 0x10); call("scope_key")
-    assert e.r8(S + O_SPEED) == 0
+    # 3c. stock RF re-entry mid-scan (task_p7 reloads a channel profile): seen on 0x33, set up again, step repeated
+    np = len(log["prof"]); R[0x33] = 0x4495; R[0x49] = 0x0E19; R[0x5A] = 0x0CDD
+    pos = e.r16(S + O_POS); call("scope_scan_step")
+    assert R[0x33] == 0x44DD and R[0x49] == 0x3FFF and R[0x5A] == 0x04DD and len(log["prof"]) == np + 1
+    assert e.r16(S + O_POS) == pos, "a disturbed step must be measured again"
+    # ... and a 2 m DMR profile, whose 0x33 is the scope's own value: the front end went to the other band and the scope
+    # swept deaf. Told by the stock shadow at once, by the registers within 16 steps
+    for shadow, regs in ((1, {}), (0, {0x1F: 0x0203}), (0, {0x49: 0x0E19})):
+        np = len(log["prof"]); R.update(regs)
+        if shadow: e.w16(fw["at1846_reg1f_shadow"], 0x0203)
+        for _ in range(1 if shadow else 18): call("scope_scan_step")
+        assert len(log["prof"]) == np + 1 and R[0x1F] & 0x303 == 0x302 and R[0x49] == 0x3FFF, (shadow, regs, len(log["prof"]) - np)
+    # 3c2. a packet is keyed while the sweep waits for the chip: not one register written until it is over, then
+    # everything set up again and the sweep goes on where it was
+    for skip in range(4):
+        key_after[0] = skip
+        for _ in range(4): call("scope_service")
+        assert key_after[0] < 0 and not wrote and st() == ST_RUN and sum(log["sem"]) == 0, (skip, key_after, wrote, st(), sum(log["sem"]))
+        R[0x33] = 0x4495; R[0x30] = 0x4046; pos = e.r16(S + O_POS)
+        e.w8(fw["rf_tx_active"], 0); e.w8(fw["aprs_tx_on"], 0)
+        for _ in range(3): call("scope_service")
+        assert R[0x33] == 0x44DD and R[0x30] == 0x7026 and 0 < e.r16(S + O_POS) - pos <= 3 and e.r8(fw["screen_id"]) == SCOPE_ID
+    # 3d. off frequency (synthesizer readback wrong): nothing is ever listed from it
+    air[14500000] = 30; chip["wrong"] = 1
+    passes()
+    assert not [h for h in listed() if h["f"] == 14500000]
+    chip["wrong"] = 0; del air[14500000]
+    assert sum(log["sem"]) == 0
 
-    # 4. render: header shows the span, no stock render, lcd_bus_sem balanced
-    log["text"].clear(); log["render"].clear(); log["sem"].clear()
-    e.w32(fw["disp_dirty_bits"], 0x80000000)
-    call("scope_render")
-    assert log["render"] == [] and log["text"][0] == "393.000-572.000 MHz", log["text"]
-    assert log["sem"] == [("P", e.r32(fw["lcd_bus_sem"])), ("V", e.r32(fw["lcd_bus_sem"]))]
-    # live spectrum: only the measured columns are drawn, and the range is consumed
-    log["win"].clear(); log["text"].clear()
-    e.w8(S + O_DIRTY, 8); e.w8(S + O_SP_LO, 10); e.w8(S + O_SP_HI, 13); e.w32(fw["disp_dirty_bits"], 0)
-    call("scope_render")
-    assert log["win"] == [(10, 16, 13, 43)] and not log["text"], log["win"]
-    assert (e.r8(S + O_SP_LO), e.r8(S + O_SP_HI)) == (0xFF, 0), "live range not consumed"
+    # 4. screen: range in the header, labelled scale, bars at the signals, noise stays black
+    passes(2)
+    t = render(); shot("1_2m")
+    assert t[0] == "2M  144.00-148.00" and "145.5200" in t[1] and "heard x1  on air" in t[2], t
+    bar = lambda f, y=16: [fb.get((col(f) + dx, y), 0) for dx in (-1, 0, 1)]
+    height = lambda c: sum(fb.get((c, y), 0) not in (0, 0xF81F) for y in range(17, 46))
+    assert height(col(14439000)) >= 20 and max(height(c) for c in range(col(14400000), col(14430000))) <= 3
+    quiet = [fb.get((c, 45), 0) for c in range(160) if min(abs(c - col(f)) for f in air) > 2 and abs(c - col(cursor())) > 4]
+    assert sum(v != 0 for v in quiet) <= 4, "noise drawn as signal"
+    assert any(fb.get((x, y)) == 0xC618 for x in range(160) for y in range(49, 54)), "no scale labels"
+    assert fb[col(14439000), 56] and fb[col(14439000), 58], "carrier not a line in the waterfall"
+    # turning the volume knob: stock's popup isn't painted in here, the bottom line says it, then goes back
+    e.w8(fw["vol_level_cur"], 23); e.w8(fw["popup_id"], 1); assert "volume 23" in render(False)
+    e.w8(fw["popup_id"], 0); assert any("heard x" in q for q in render(False))
+    # the cursor is on a signal: its line covers the bar, only the signal's mark stays on top
+    assert cursor() == 14552000 and [fb[col(14552000), y] for y in range(14, 46)] == [0x07E0] * 3 + [0xF81F] * 29
+    # smoked glass around it: lighter than what is behind, brighter at the edges, nothing beyond
+    cc = col(14552000); x = [fb[cc + d, 20] for d in (-5, -4, -3, -2, 2, 3, 4, 5)]
+    assert x == [0, 0x6B6D, 0x39E7, 0x39E7, 0x39E7, 0x39E7, 0x6B6D, 0], [hex(v) for v in x]
+    # text that hasn't changed isn't drawn again, neither on the clock nor on a key
+    e.w8(S + O_DIRTY, 16 | 8); e.w32(fw["disp_dirty_bits"], 0); assert render(False) == [], "same text drawn again"
+    h1 = [h for h in listed() if h["f"] == 14552000][0]; q = S + O_HITS + 8 * h1["i"] + 6; v0 = e.r8(q)
+    for v in range(8, 50): e.w8(q, 1 | v << 1); e.w8(S + O_DIRTY, 16); assert len(render(False)) == 1, "changed level not drawn"
+    e.w8(q, v0); e.w8(S + O_DIRTY, 16); render(False)
+    # live update: only what was just measured is drawn
+    for _ in range(40): call("scope_scan_step")
+    render(False); fb.clear()
+    for _ in range(16): call("scope_scan_step")
+    e.w8(S + O_DIRTY, 2); e.w32(fw["disp_dirty_bits"], 0)
+    render(False)
+    assert fb and len({x for x, _ in fb}) <= 24 and not log["text"], len({x for x, _ in fb})
 
-    # 5. knob + zoom to the finest level around 450.000, then the carrier shows up directly
-    e.w8(S + O_CURSOR, 0)
-    for _ in range(3):
-        e.w8(fw["key_code"], 0x11); call("scope_key")
-    assert e.r8(S + O_CURSOR) == 3 and log["wake"]
-    e.w8(fw["key_code"], 0x12); call("scope_key")
-    assert e.r8(S + O_CURSOR) == 2
-    # knob acceleration: fast detents (DWT cycle counter, 120 MHz) move further; slow or reversed: 1 column
+    # 5. Menu walks the signals upwards and wraps; ignored ones are skipped; zoom keeps cursor, peaks and waterfall
+    e.w32(S + O_CURSOR, 14400000)
+    seen = []
+    for _ in range(5): key(MENU); seen.append(cursor())
+    assert seen == [14439000, 14552000, 14694000, 14712750, 14439000], seen
+    key(ZERO); assert [h["lock"] for h in listed()] == [1, 0, 0, 0]
+    for _ in range(4): key(MENU)
+    assert cursor() == 14552000, cursor()
+    e.w32(S + O_CURSOR, 14439000); key(ZERO); assert not any(h["lock"] for h in listed())
+    passes(4)
+    e.w32(S + O_CURSOR, 14552000); wf0 = e.read(S + O_WF, 84 * WF_ROWS)
+    key(P2)
+    assert view()[1] == 80 and view()[0] <= 14552000 < view()[0] + 100000 and cursor() == 14552000, view()
+    assert e.read(S + O_WF, 84 * WF_ROWS) == wf0, "zoom touched the waterfall"
+    assert e.r8(S + O_HOLD + col(14552000)) >= 8, "peaks lost in the zoom"
+    near = {col(h["f"]) for h in listed()}
+    slab = [c for c in range(160) if e.r8(S + O_HOLD + c) and c not in near]
+    assert not slab and not any(e.read(S + O_CUR, 160)), "zooming in stretched the old columns into blocks: %s" % slab
+    render()
+    old = [fb.get((c, 60), 0) for c in range(160)]
+    assert old[col(14552000)] not in (0, 0x18C3) and sum(v not in (0, 0x18C3) for v in old) <= 12, "old rows not redrawn to scale"
+    passes(8); render(); shot("2_zoom")
+    assert fb[col(14552000), 56] not in (0, 0x18C3)
+    # a fade shorter than a second: off and on again, but the same transmission
+    one = lambda f: [h for h in listed() if h["f"] == f][0]
+    n = one(14552000)["cnt"]; a = air.pop(14552000); passes(2); assert not one(14552000)["on"]
+    air[14552000] = a; passes(2)
+    assert one(14552000)["on"] and one(14552000)["cnt"] == n, "a short fade is not another transmission"
+    key(P1); assert view() == RANGES[1][1:]
+    render(); shot("3_back")
+    assert fb[159, 56] == 0x18C3 and fb[col(14552000), 56] not in (0, 0x18C3), "a zoomed row covers only its part"
+
+    # 6. Up/Down change the range (a held key's repeats don't); the other band's front end; signals are kept
+    key(UP); assert e.r8(S + O_RANGE) == 2
+    key(UP, 1); assert e.r8(S + O_RANGE) == 2
+    key(DOWN); key(DOWN); key(DOWN); assert e.r8(S + O_RANGE) == 8 and view() == RANGES[8][1:]
+    air.update({46256250: 28, 46017500: 12}); passes()
+    assert log["uhf"][-1] == 1 and log["vhf"][-1] == 0
+    assert [h["f"] for h in listed()][-2:] == [46017500, 46256250] and len(listed()) == 6, listed()
+    # a range with long passes looks at recent signals in between
+    a = len(log["word"]); n = passes()
+    extra = [round(w * 100 / 16) for w in log["word"][a:]].count(46256250)
+    assert extra >= 10 and n <= 1600 * 1.08, (extra, n)
+    # and notices the end of one before the pass gets back to it
+    for _ in range(1000): call("scope_scan_step")
+    del air[46017500]
+    for _ in range(120): call("scope_scan_step")
+    assert [h["on"] for h in listed()][-2:] == [0, 1], listed()
+    # a steady carrier stays one transmission, also when only the 3.6 s pass looks at it (ignored: no revisits)
+    e.w32(S + O_CURSOR, 46256250); key(ZERO); passes(3)
+    assert one(46256250)["on"] and one(46256250)["cnt"] == 1, "steady carrier counted again: %s" % one(46256250)
+    key(ZERO)
+
+    # a steady carrier on the first frequency of the view (PS-U starts on a 450.000 spur) doesn't raise the noise floor
+    # pass by pass until the weaker signals above it are gone
+    save = e.read(S, RAM); vs0 = e.r16(S + O_VS); lo = BLO(RANGES[e.r8(S + O_RANGE)][1]) + vs0 * 1250
+    e.w16(S + O_VN, 80); e.w32(S + O_GEN, e.r32(S + O_GEN) + 1); air[lo] = 30
+    for _ in range(16 + 80): call("scope_scan_step")
+    f1 = e.r16(S + O_FL0)
+    for _ in range(80 * 60): call("scope_scan_step")
+    assert abs(e.r16(S + O_FL0) - f1) <= 16, "floor climbs: %.1f -> %.1f dB" % (f1 / 8, e.r16(S + O_FL0) / 8)
+    del air[lo]; e.write(S, save)
+
+    # 7. the list: on the air first, then most recent; its selection is the cursor; long Menu forgets everything
+    for _ in range(3000): call("scope_scan_step")
+    key(STAR); t = render(); shot("4_list")
+    assert t[1].startswith("462.5625 +") and t[1].endswith("on air") and t[2].startswith("460.1750 +") and "ago" in t[2], t
+    key(STAR); render(); shot("5_ups")
+
     DWT = 0xE0001004
+    # 8. listening: the stock path gets a private plain-FM record, the channel record stays as it was
+    e.w32(S + O_CURSOR, 46256250); before = e.read(CHA, 128); log["apply"].clear(); log["cmd"].clear()
+    key(HASH)
+    tmp = e.r32(fw["cur_chan_rec"])
+    assert st() == ST_LISTEN and tmp == S + O_CUR and tmp % 4 == 0 and log["apply"] == [tmp] and log["cmd"] == [1]
+    r = e.read(tmp, 128)
+    assert r[:4] == bcd(46256250) and r[8] == 0x00 and r[9] == 0 and r[0x19] == 5 and r[0x1A] == 5 and r[0x21] == before[0x21] & ~0x20 and before[0x21] & 0x20 and r[0x23:] == before[0x23:]
+    assert e.read(CHA, 128) == before and R[0x5A] == 0x0CDD
+    assert (e.r32(fw["rx_freq_a"]), e.r32(fw["rx_freq_b"])) == (46256250,) * 2 and log["sel"][-2:] == [1, 2]
+    # the APRS board (UVII) finishes a packet meanwhile: stock's own gate drops it, so no popup takes the screen
+    def packet():
+        e.w8(fw["aprs_rx_frame_ready"], 0); e.w8(fw["ana_rx_audio_open"], 1); e.write(fw["aprs_tx_holdoff"], bytes(2))
+        e.w8(fw["aprs_rx_hdr_state"], 2); e.w8(fw["bt_rx_len"], 40); e.w8(fw["bt_rxbuf"] + -1 + 40, 0x7E)
+        e.w32(fw["rf_chan_rec"], tmp); e.call(fw["aprs_rx_frame_byte"])
+        return e.r8(fw["aprs_rx_frame_ready"])
+    assert packet() == 0, "an APRS packet gets through while listening"
+    e.w8(tmp + 0x21, r[0x21] | 0x20); assert packet() == 1, "the packet test tests nothing"
+    e.w8(tmp + 0x21, r[0x21]); e.w8(fw["aprs_rx_frame_ready"], 0)
+    call("scope_service"); t = render(); shot("6_listen")
+    assert "462.5625  RSSI" in t[1] and t[2].startswith("#:scan"), t
+    # the noise squelch: stock's 25 kHz threshold for the user's level, at most 56; again after stock writes its own
+    for lvl, up in ((3, 56), (1, 56), (5, 52), (0, None)):
+        e.write(RS + 9, bytes([lvl, lvl])); R[0x48] = stock = 46 << 7 | 43; call("scope_service")
+        assert R[0x48] == (up << 7 | up - 3 if up else stock), (lvl, hex(R[0x48]))
+    # the knob: 2.5 kHz clicks that move only the synthesizer (no channel change = no gap in the audio)
+    log["apply"].clear(); log["cmd"].clear(); r30 = R[0x30]
+    key(KNOB_CW); f = 46256500
+    assert cursor() == f and st() == ST_LISTEN and e.r32(fw["rx_freq_a"]) == f and e.read(tmp, 4) == bcd(f), cursor()
+    assert not log["apply"] and not log["cmd"] and R[0x29] << 16 | R[0x2A] == (f << 4) // 100 and R[0x30] == r30 | 0x20
+    key(KNOB_CW); key(KNOB_CW); assert cursor() == 46257000
+    for _ in range(3): key(KNOB_CCW)
+    assert cursor() == 46256250, cursor()
+    # a fast click would jump over the listed signal: it stops there, the next one goes on
+    e.w32(S + O_CURSOR, 46255500); e.w32(DWT, 1000000); key(KNOB_CW); e.w32(DWT, 1000000 + 120000 * 20); key(KNOB_CW)
+    assert cursor() == 46256250, "skipped the signal: %d" % cursor()
+    # ... and it holds the knob for a quarter of a second, then lets the spin through, past further signals as well
+    at = lambda ms: (e.w32(DWT, 1000000 + 120000 * ms), key(KNOB_CW), cursor())[2]
+    assert [at(100), at(200), at(300)] == [46256250, 46256250, 46256750]
+    e.w32(S + O_CURSOR, 46256000); assert at(340) == 46257000, "one spin caught twice"
+    e.w32(S + O_CURSOR, 46256000); assert at(700) == 46256250 and at(850) == 46256500, "slow clicks: every signal, no hold"
+    e.w32(DWT, 0)
+    # far from where the channel was set up: the full way, for the squelch calibration
+    e.w32(S + O_CURSOR, 46500000); key(KNOB_CW); assert log["apply"] == [tmp] and e.r32(fw["rx_freq_a"]) == 46500250
+    # from the sweep, # goes to the measured centre, not to the cursor's grid position
+    key(HASH); e.w32(S + O_CURSOR, 46256250 + 500); key(HASH); assert cursor() == 46256250 and st() == ST_LISTEN
+    key(MENU); assert cursor() == 46017500 and e.read(tmp, 4) == bcd(46017500)
+    log["apply"].clear(); log["cmd"].clear(); key(HASH)
+    assert st() == ST_RUN and e.r32(fw["cur_chan_rec"]) == CHA and e.read(CHA, 128) == before
+    assert log["apply"] == [CHA] and log["cmd"] == [1], "the channel must be applied again before scanning"
+    passes(); assert R[0x33] == 0x44DD and R[0x30] == 0x7026, "scan setup not back after listening"
+    # PTT does nothing, listening or scanning; Exit twice (back to the scan, out) leaves the radio as it was
+    key(HASH); call("scope_ptt"); assert not log["ptt"] and st() == ST_LISTEN
+    key(EXIT); call("scope_ptt"); assert not log["ptt"] and st() == ST_RUN and e.r8(fw["screen_id"]) == SCOPE_ID
+    key(EXIT); assert st() == ST_IDLE and e.r8(fw["screen_id"]) == 0 and e.read(CHA, 128) == before
+    assert e.r8(RS + 0x2D) == 1 and e.r8(RS + 0x0B) == 1 and R[0x5A] == 0x0CDD
+    call("scope_ptt"); assert log["ptt"] == [(ST_IDLE, CHA)], "PTT dead after leaving"
+
+    # 8b. zoomed out, the knob lands on the signal in the column, and leaves the column on the next click both ways
+    e.w8(fw["screen_id"], 0); e.w32(fw["rx_freq_a"], 45500000); call("scope_open"); call("scope_scan_step")
+    while e.r16(S + O_VN) < 1600: key(P1)
+    cw = e.r16(S + O_VN) * 1250 // 160; vlo = lambda: BLO(RANGES[e.r8(S + O_RANGE)][1]) + e.r16(S + O_VS) * 1250
+    inc = lambda f: (f - vlo()) // cw
+    for k, side in ((KNOB_CW, -1), (KNOB_CCW, 1)):
+        e.w32(S + O_CURSOR, vlo() + (inc(46256250) + side) * cw + cw // 2 // 1250 * 1250); key(k)
+        assert cursor() == 46256250, "knob beside the signal: %d" % cursor()
+        key(k); assert inc(cursor()) == inc(46256250) - side, "knob stuck on the signal"
+    e.w32(S + O_CURSOR, 46256250 + (2500 if inc(46258750) == inc(46256250) else -2500)); key(HASH)
+    assert cursor() == 46256250 and st() == ST_LISTEN, "# listens beside the bar: %d" % cursor()
+    key(HASH); key(EXIT); assert st() == ST_IDLE
+
+    # 9. signals survive closing; Exit leaves, without a tune nothing changes
+    e.w8(fw["screen_id"], 0); e.w32(fw["rx_freq_a"], 14552000); n = len(listed()); call("scope_open")
+    assert len(listed()) == n and not any(h["on"] for h in listed())
+    passes(); log["cmd"].clear()
+    for k in (P1, P1, P2, P2, P2, P2): key(k); assert st() == ST_RUN, "a zoom press too many does something else"
+    assert e.r16(S + O_VN) == 80
+    key(EXIT)
+    assert st() == ST_IDLE and e.r8(fw["screen_id"]) == 0 and log["cmd"][-1] == 1 and not log["vm"] and e.read(CHA, 128) == before
+    # 9b. left alone for 10 minutes it closes as Exit does, listening too unless there is something to hear
+    def left(sec, sq=0):
+        """state after sec seconds without a key"""
+        for _ in range(4):
+            clock[0] += 200 * sec / 4; e.w32(fw["OSTime"], int(clock[0])); e.w8(fw["ana_sq_open"], sq); call("scope_service"); call("scope_service")
+        return st(), e.r8(fw["screen_id"])
+    reopen(14552000); passes(); n = len(listed())
+    assert left(590) == (ST_RUN, SCOPE_ID); key(KNOB_CW); assert left(590) == (ST_RUN, SCOPE_ID), "the knob is use"
+    e.w8(fw["popup_id"], 1); render(False); e.w8(fw["popup_id"], 0); render(False); assert left(590)[0] == ST_RUN, "so is the volume"
+    assert left(20) == (ST_IDLE, 0) and len(listed()) == n and e.r8(RS + 0x0B) == 1 and e.r8(RS + 0x2D) == 1
+    reopen(14552000); passes(); key(HASH); assert left(2000, 1)[0] == ST_LISTEN, "closed while someone listens"
+    assert left(620, 0) == (ST_IDLE, 0) and e.read(CHA, 128) == before and e.r32(fw["cur_chan_rec"]) == CHA
+
+    # P2 while listening = into the VFO and out; channel mode goes through the stock V/M toggle; refused: dropped
+    for mode, works, want, vm in ((1, True, 14694000, []), (0, True, 14694000, [1]), (0, False, None, [1])):
+        e.write(CHA, before); e.w8(RS + 0x15, mode); vm_works[0] = works; log["vm"].clear()
+        reopen(14552000); passes(); e.w32(S + O_CURSOR, 14694000); key(HASH); key(P2)
+        assert st() == ST_IDLE and e.r8(fw["screen_id"]) == 0 and log["vm"] == vm
+        assert e.read(CHA, 4) == (bcd(want) if want else before[:4]) and e.read(CHA + 4, 124) == before[4:]
+    e.write(CHA, before); e.w8(RS + 0x15, 1); vm_works[0] = True
+
+    # 10. knob: a column per detent, faster when spun, clamped to the view
     def knob(k, ms):
-        e.w32(DWT, (e.r32(DWT) + ms * 120000) & 0xFFFFFFFF); e.w8(fw["key_code"], k); call("scope_key")
-    e.w8(S + O_CURSOR, 10); e.w32(DWT, 1)
-    knob(0x11, 500); assert e.r8(S + O_CURSOR) == 11, e.r8(S + O_CURSOR)        # first CW after CCW: 1
-    for ms, want in ((20, 19), (20, 27), (45, 31), (90, 33), (200, 34)):
-        knob(0x11, ms); assert e.r8(S + O_CURSOR) == want, (ms, e.r8(S + O_CURSOR), want)
-    knob(0x12, 20); assert e.r8(S + O_CURSOR) == 33, e.r8(S + O_CURSOR)        # reversal: 1
-    knob(0x12, 20); assert e.r8(S + O_CURSOR) == 25, e.r8(S + O_CURSOR)
-    for _ in range(10): knob(0x12, 10)
-    assert e.r8(S + O_CURSOR) == 0, "clamped at 0"
-    e.w8(S + O_CURSOR, 150)
-    for _ in range(5): knob(0x11, 10)
-    assert e.r8(S + O_CURSOR) == 159, "clamped at the right edge"
-    e.w32(DWT, 0)                                 # counter "not running" again for the tests below
-    target = (SIGNAL - 39300000) * 160 // 17900000
-    e.w8(S + O_CURSOR, target)
-    spans = []
-    for _ in range(2):
-        before = e.read(S + O_CUR, 160)
-        e.w8(fw["key_code"], 0x14); call("scope_key"); spans.append(e.r32(S + O_SPAN))
-        # zoom in: the new view starts filled from the old sweep (each old column stretched over ~8)
-        assert all(e.read(S + O_CUR, 160)) and set(e.read(S + O_CUR, 160)) <= set(before), "zoom carry-over"
-        assert e.r8(S + O_QUICK) == 1
-    assert spans == [17900000 // 8, 17900000 // 64], spans
-    start = e.r32(S + O_START)
-    assert start <= SIGNAL < start + spans[-1]
-    for _ in range(20 + 160):                     # quick pass, then a full sweep
-        call("scope_scan_step")
-    vals = e.read(S + O_CUR, 160)
-    hot = [c for c, v in enumerate(vals) if v == 60]
-    sigcol = (SIGNAL - start) * 160 // spans[-1]
-    assert hot and all(abs(c - sigcol) <= 1 for c in hot), (hot, sigcol)
-    # a step with a wrong synthesizer readback is dropped
-    e.write(S + O_CUR, bytes(160)); chip["wrong"] = 1
-    call("scope_scan_step"); chip["wrong"] = 0
-    assert e.read(S + O_CUR, 1) == b"\0", "disturbed step not rejected"
+        e.w32(DWT, (e.r32(DWT) + ms * 120000) & 0xFFFFFFFF); key(k); return (cursor() - 14400000) // 1250
+    reopen(14552000); e.w32(S + O_CURSOR, 14400000 + 1250 * 100); e.w32(DWT, 1)
+    assert [knob(KNOB_CW, x) for x in (500, 20, 45, 90, 200)] == [102, 118, 126, 130, 132]
+    assert knob(KNOB_CCW, 20) == 130
+    for _ in range(20): knob(KNOB_CCW, 10)
+    assert cursor() == 14400000
+    for _ in range(30): knob(KNOB_CW, 10)
+    assert cursor() == 14400000 + 319 * 1250
+    e.w32(DWT, 0)
 
-    # 6. P1 zooms back out, then exits from the full band, restoring the radio synchronously (p10)
-    for want in (17900000 // 8, 17900000):
-        e.w8(fw["key_code"], 0x13); call("scope_key"); assert e.r32(S + O_SPAN) == want
-    log["reload"].clear(); log["apply"].clear()
-    e.w8(fw["key_code"], 0x13); call("scope_key")
+    # 11. more signals than the list holds: the longest silent makes room, ignored ones stay
+    e.write(S + O_HITS, bytes(8 * NHITS)); air.clear()
+    air.update({14402500 + 5000 * i: 20 for i in range(40)}); passes(2)
+    assert len(listed()) == 40, len(listed())
+    e.w32(S + O_CURSOR, 14402500); key(ZERO)
+    air.clear(); passes(8); air[14700000] = 25; passes(2)
+    L = [h["f"] for h in listed()]
+    assert len(L) == 40 and 14700000 in L and 14402500 in L
+    key(MENU, 1); assert not listed()
+
+    # 12. a pending task-side exit: the next key restores; stock takes the screen: the task restores, no forced standby
+    e.w8(S + O_STATE, ST_STOP); e.w8(S + O_STANDBY, 1); key(KNOB_CW)
     assert st() == ST_IDLE and e.r8(fw["screen_id"]) == 0
-    assert log["reload"] and log["apply"] and log["cmd"][-1] == 1 and not log["vm"]
-    assert e.r8(RS + 0x2D) == 1 and e.r8(RS + 0x0B) == 1, "settings not restored"
-    assert chip["regs"][0x5A] == 0x0CDD, "RSSI averaging not restored"
-    assert e.read(REC, 4) == bcd(14710500), "VFO changed without a tune"
-
-    def finest_and_tune(f_open):
-        e.w32(fw["rx_freq_a"], f_open); e.w8(fw["screen_id"], 0)
-        call("scope_open")
-        e.w8(S + O_CURSOR, target)
-        for _ in range(3):
-            e.w8(fw["key_code"], 0x14); call("scope_key")
-        assert st() == ST_IDLE and e.r8(fw["screen_id"]) == 0
-        return e.r32(S + O_SPAN), e.r32(S + O_START)
-
-    # 7. VFO mode: finest level + P2 tunes the VFO record to the cursor (12.5 kHz), mode untouched
-    span, start = finest_and_tune(44600000)
-    tuned = e.read(REC, 4)
-    assert not log["vm"] and tuned != bcd(14710500) and e.r8(RS + 0x15) == 1
-    f = int(tuned.hex()); assert f % 1250 == 0 and start <= f <= start + span, f
-
-    # 7b. channel mode, exit without tune: mode and memory channel untouched
-    e.w8(RS + 0x15, 0); e.w32(fw["cur_chan_rec"], MEM); e.w8(fw["screen_id"], 0)
-    e.w32(fw["rx_freq_a"], 44612500)
-    call("scope_open")
-    e.w8(fw["key_code"], 0x0E); call("scope_key")
-    assert st() == ST_IDLE and e.r8(RS + 0x15) == 0 and not log["vm"] and e.read(MEM, 4) == bcd(44612500)
-    # 7c. channel mode + tune: stock V/M switches to VFO, the tune lands in the VFO record
-    e.write(REC, bcd(14710500))
-    finest_and_tune(44612500)
-    assert log["vm"] == [1] and e.r8(RS + 0x15) == 1 and e.r32(fw["cur_chan_rec"]) == REC
-    assert e.read(MEM, 4) == bcd(44612500) and e.read(REC, 4) != bcd(14710500)
-    # 7d. channel mode + tune but V/M refuses: tune dropped, memory channel never written
-    e.w8(RS + 0x15, 0); e.w32(fw["cur_chan_rec"], MEM); vm_works[0] = False; log["vm"].clear()
-    finest_and_tune(44612500)
-    assert log["vm"] == [1] and e.r8(RS + 0x15) == 0 and e.read(MEM, 4) == bcd(44612500)
-    vm_works[0] = True; e.w8(RS + 0x15, 1); e.w32(fw["cur_chan_rec"], REC)
-
-    # 8. PTT while open: scan halted and the radio restored before stock ptt_press runs
-    e.w8(fw["screen_id"], 0); call("scope_open")
-    call("scope_ptt")
-    assert log["ptt"] == [ST_IDLE] and e.r8(fw["screen_id"]) == 0, log["ptt"]
-
-    # 8b. a task-side exit (STOP) left pending with the scope screen up: the next key restores
-    e.w8(fw["screen_id"], 0); call("scope_open"); log["reload"].clear()
-    e.w8(S + O_STATE, ST_STOP); e.w8(S + O_STANDBY, 1)
-    e.w8(fw["key_code"], 0x11); call("scope_key")
-    assert st() == ST_IDLE and log["reload"] and e.r8(fw["screen_id"]) == 0
-
-    # 9. stock takes the screen (e.g. call alert): scope stops without forcing standby, task restores
-    e.w8(fw["screen_id"], 0); call("scope_open"); log["render"].clear()
-    e.w8(fw["screen_id"], 7)
-    call("scope_render")
-    assert st() == ST_STOP and e.r8(S + O_STANDBY) == 0 and log["render"] == [1]
-    call("scope_service")
-    assert st() == ST_IDLE and e.r8(fw["screen_id"]) == 7
-
-    # 10. coverage: over one slot rotation the measured frequencies leave no gap wider than the 12.5 kHz RX
-    # filter, edges included. All speeds at both zoom levels; the full bands run the same code but take
-    # up to 14000 measurements per rotation, too long for every build
-    worst = 0
-    for lo, hi in ((13100000, 17800000), (20000000, 28600000), (39300000, 57200000)):
-        for lvl, sp in [(l, s) for l in (2, 1) for s in range(4)]:
-            worst = max(worst, coverage_gap(e, S, fw, call, log, lo, hi, lvl, sp))
-    assert worst <= 1260, "gap of %.2f kHz between measured frequencies" % (worst / 100)
-    return "Predicting selectable (short/long), passthrough, band select, speed keys, sweep + takeover + tracking filter, re-arm on stock profile reload, render, knob (+acceleration)/zoom/carrier, readback reject, exit/restore, tune (VFO / channel->VFO / V/M refused), PTT, stuck exit, screen loss, no coverage gaps"
+    for lis in (0, 1):
+        reopen(14552000)
+        if lis: key(HASH)
+        log["render"].clear(); e.w8(fw["screen_id"], 7); call("scope_render")
+        assert st() == ST_STOP and e.r8(S + O_STANDBY) == 0 and log["render"] == [1]
+        call("scope_service")
+        assert st() == ST_IDLE and e.r8(fw["screen_id"]) == 7 and e.r32(fw["cur_chan_rec"]) == CHA and e.read(CHA, 128) == before
+    # 13. every range draws and sweeps within bounds at every zoom level
+    for r in range(len(RANGES)):
+        reopen(14552000)
+        for _ in range((r - 1) % 9): key(UP)
+        while True:
+            for _ in range(40): call("scope_scan_step")
+            render()
+            if view()[1] == 80: break
+            key(P2)
+    # 14. every text fits the screen in the stock fonts (one pixel too wide and stock draws nothing), worst cases included
+    texts |= {(h, t) for h in (12,) for t in ("40 heard  Menu:next", "heard x127  99m ago")}
+    wide = []
+    for h, t in sorted(texts):
+        e.write(S + O_CUR, t.encode() + b"\0")
+        w = e.call(fw["lcd_text_width"], S + O_CUR, h, 0xFF, 0) & 0xFFFF
+        if w > 160: wide.append((t, h, w))
+    assert not wide, "too wide, stock drops them: %s" % wide
+    return ("Predicting selectable, passthrough, range by frequency, full coverage, signals listed at their frequency, on/off/heard, "
+            "re-arm, readback reject, screen pixels, zoom keeps peaks and waterfall, revisits, list, listening on a private record, "
+            "PTT, tune (VFO / channel / refused), knob, eviction, stuck exit, screen loss, all ranges")

@@ -16,6 +16,7 @@ extern uint8_t MOD_BOOT_RAM_END[];
 
 /* RAM globals */
 extern volatile uint16_t adc_pc0_rx_audio;     /* RX audio, 12-bit, refreshed by ADC DMA */
+extern volatile uint8_t  aprs_tx_on;           /* 1 while a packet (APRS, TNC) is being transmitted */
 extern volatile uint8_t  ana_sq_open;          /* analog squelch (+CTCSS/DCS) open */
 extern volatile uint8_t  ana_rx_audio_open;
 extern volatile uint8_t  tim6_audio_mode;
@@ -49,6 +50,9 @@ extern volatile uint8_t  key_long_press;           /* 1 = this key event is a lo
 extern volatile uint8_t  key_matrix_now;           /* matrix key held right now, 0 = none (~10 ms refresh) */
 void encoder_poll(void);                           /* p14: posts pending knob detents as keys 0x11/0x12 */
 void quick_picker_close(void);                     /* screens 0x0E/0x0F back to standby (or the running DMR call) */
+extern const char *const *volatile popup_desc;      /* the popup's text: {line 1, line 2} */
+uint32_t lcd_text_width(const char *s, uint32_t h, uint32_t max_chars, uint32_t max_px);   /* px, as lcd_text_centered centres by */
+void ui_popup_show(uint32_t id);                   /* id = icon and layout; most show popup_desc's two lines */
 extern volatile uint8_t  popup_id;                 /* stock popup drawn over any screen, 0 = none */
 extern volatile uint8_t  factory_test_mode;
 extern volatile uint8_t  radio_settings[256];
@@ -80,6 +84,12 @@ void chan_apply(void);
 void settings_save_nand(void);                     /* radio_settings[0..0xEF] (+ zone channels) -> NAND 0x2500000 A/B */
 void chan_rec_save_current(void);                  /* cur_chan_rec -> NAND (VFO block or its memory channel) */
 void rf_cmd_post(uint32_t cmd);
+void rf_chan_rec_select(void);                     /* rf_chan_rec = cur_chan_rec or the other side's, by rf_side */
+extern volatile uint16_t at1846_reg1f_shadow;      /* chip GPIO pins: [9:8] VHF front end, [1:0] UHF (3 on, 2 off) */
+extern volatile uint8_t  rf_side;                  /* side the RF is on now: 0 A, 1 B */
+uint32_t ana_squelch_level_get(uint32_t side);      /* the user's analog squelch level, 0 = open */
+void at1846_set_freq(uint32_t f);                  /* regs 05, 29, 2A; takes effect on the next RX start. Hold at1846_bus_sem */
+void rf_freq_select_active(void);                  /* rx_freq_10hz/tx_freq_10hz from the _a or _b pair, by rf_side */
 void freq_10hz_to_bcd(uint32_t f, uint8_t *out);
 void ui_draw_text_centered(uint32_t font, uint32_t x0, uint32_t x1, uint32_t y0, uint32_t y1, uint32_t h,
                            const uint8_t *txt);   /* (arg roles from the standby painters' calls) */
