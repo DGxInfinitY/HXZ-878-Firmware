@@ -3,7 +3,7 @@
 **Add features to your AnyTone 878 by describing them in plain English.**  
 *(A signal scope with waterfall, software APRS RX without Bluetooth, KISS TNC over USB, an AIS ship receiver, a much faster scan, and whatever else you want to invent.)*
 
-![The signal scope, APRS receive and TNC mode on the radio's screen](docs/img/demo.gif)
+![The signal scope, APRS receive, TNC mode, AIS ship receiver and battery voltage on the radio's screen](docs/img/demo.gif)
 
 > **⚠️ Looking for a `.bin` file to download?**  
 > **There isn't one here.** This repo does not distribute pre-built firmware. Instead, **it turns an AI coding tool (like Claude Code) into an expert AnyTone firmware engineer.** You feed it your stock AnyTone 4.00 firmware file, tell it which mods you want (or invent new ones), and it patches, compiles, and flashes the radio for you.
