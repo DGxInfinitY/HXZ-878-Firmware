@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>HXZ 878 Firmware — Client-Side Web Patcher</title>
+<title>HXZ 878 Firmware — Web Patcher &amp; USB Flasher</title>
 <style>
   :root {
-    --bg: #090f1a;
-    --card: #111c30;
-    --card2: #0d1626;
-    --border: #1e3354;
+    --bg: #080e19;
+    --card: #101b2e;
+    --card2: #0b1424;
+    --border: #1d3354;
     --accent: #38bdf8;
     --green: #4ade80;
     --amber: #facc15;
@@ -21,35 +21,67 @@
   body {
     margin: 0;
     font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-    background: radial-gradient(circle at top, #132340 0%, var(--bg) 55%);
+    background: radial-gradient(circle at top, #132544 0%, var(--bg) 55%);
     color: var(--text);
     line-height: 1.5;
     min-height: 100vh;
   }
-  .wrap { max-width: 820px; margin: 0 auto; padding: 28px 18px 60px; }
-  header { text-align: center; margin-bottom: 24px; }
+  .wrap { max-width: 880px; margin: 0 auto; padding: 26px 16px 64px; }
+  header { text-align: center; margin-bottom: 22px; }
   h1 { margin: 0; font-size: 2rem; color: var(--accent); letter-spacing: -0.02em; }
-  .sub { color: var(--muted); margin-top: 6px; font-size: 0.98rem; }
+  .sub { color: var(--muted); margin-top: 6px; font-size: 0.96rem; }
+  .badge {
+    display: inline-block;
+    font-size: 0.75rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #14304d;
+    color: var(--accent);
+    vertical-align: middle;
+    margin-left: 6px;
+  }
   .card {
     background: var(--card);
     border: 1px solid var(--border);
     border-radius: 14px;
-    padding: 20px;
-    margin-bottom: 18px;
+    padding: 18px 20px;
+    margin-bottom: 16px;
     box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+  }
+  h2 { margin: 0 0 10px; font-size: 1.12rem; color: #fff; display: flex; align-items: center; gap: 8px; }
+  .step-num {
+    width: 24px; height: 24px; border-radius: 50%;
+    background: #17365a; color: var(--accent);
+    display: inline-flex; align-items: center; justify-content: center;
+    font-size: 0.85rem; font-weight: 800; flex-shrink: 0;
+  }
+  .tabs { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .tab {
+    background: var(--card2); color: var(--muted);
+    border: 1px solid var(--border); border-radius: 8px;
+    padding: 8px 13px; font-size: 0.88rem; font-weight: 600; cursor: pointer;
+  }
+  .tab.active { background: #16365c; color: #fff; border-color: var(--accent); }
+  .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  select {
+    background: var(--card2); color: #fff;
+    border: 1px solid #2b4a78; border-radius: 8px;
+    padding: 9px 12px; font-size: 0.92rem; min-width: 260px; flex: 1;
   }
   .dropzone {
     border: 2px dashed #2e507e;
     border-radius: 12px;
-    padding: 34px 18px;
+    padding: 26px 16px;
     text-align: center;
     background: var(--card2);
     cursor: pointer;
     transition: border-color 0.15s, background 0.15s;
+    margin-top: 8px;
   }
   .dropzone.drag { border-color: var(--accent); background: #142744; }
-  .dropzone strong { display: block; font-size: 1.12rem; color: #fff; margin-bottom: 6px; }
-  .dropzone span { color: var(--muted); font-size: 0.9rem; }
+  .dropzone strong { display: block; font-size: 1.04rem; color: #fff; margin-bottom: 4px; }
+  .dropzone span { color: var(--muted); font-size: 0.88rem; }
   input[type=file] { display: none; }
   .btn {
     display: inline-block;
@@ -58,158 +90,287 @@
     font-weight: 700;
     border: 0;
     border-radius: 8px;
-    padding: 10px 18px;
-    font-size: 0.95rem;
+    padding: 9px 16px;
+    font-size: 0.92rem;
     cursor: pointer;
     text-decoration: none;
-    margin-top: 12px;
   }
-  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-  .btn.secondary {
-    background: #1e3354;
-    color: var(--text);
-    font-weight: 600;
-  }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn.secondary { background: #1d3354; color: var(--text); font-weight: 600; }
+  .btn.green { background: var(--green); color: #052010; }
+  .btn.warn { background: var(--amber); color: #241800; }
   .status {
-    margin-top: 14px;
-    padding: 12px 14px;
+    margin-top: 12px;
+    padding: 11px 13px;
     border-radius: 9px;
-    background: #08101e;
+    background: #060b14;
     border: 1px solid var(--border);
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 0.85rem;
+    font-size: 0.83rem;
     white-space: pre-wrap;
     display: none;
   }
   .status.ok { border-color: #166534; color: var(--green); }
   .status.err { border-color: #7f1d1d; color: var(--red); }
   .status.info { border-color: #1e3a5f; color: var(--accent); }
-  h2 { margin: 0 0 10px; font-size: 1.15rem; color: #fff; }
-  ul { margin: 6px 0 0; padding-left: 20px; }
-  li { margin-bottom: 6px; color: #cbd5e1; }
-  code {
-    background: #091220;
-    padding: 2px 6px;
-    border-radius: 4px;
-    color: #7dd3fc;
-    font-size: 0.88em;
+  .status.warn { border-color: #854d0e; color: var(--amber); }
+  .prog-wrap {
+    margin-top: 12px;
+    background: #060b14;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    height: 22px;
+    overflow: hidden;
+    display: none;
+    position: relative;
   }
-  .links { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
-  footer { text-align: center; color: var(--muted); font-size: 0.82rem; margin-top: 22px; }
+  .prog-bar {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #0ea5e9, #4ade80);
+    transition: width 0.12s linear;
+  }
+  .prog-txt {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.78rem; font-weight: 700; color: #fff;
+    text-shadow: 0 1px 2px #000;
+  }
+  .logbox {
+    margin-top: 10px;
+    background: #050911;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.8rem;
+    color: #93c5fd;
+    max-height: 210px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    display: none;
+  }
+  .chk { display: inline-flex; align-items: center; gap: 6px; font-size: 0.88rem; color: var(--muted); cursor: pointer; }
+  ul { margin: 6px 0 0; padding-left: 20px; }
+  li { margin-bottom: 5px; color: #cbd5e1; font-size: 0.92rem; }
+  code { background: #091220; padding: 2px 5px; border-radius: 4px; color: #7dd3fc; font-size: 0.86em; }
+  .links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .muted { color: var(--muted); font-size: 0.86rem; }
+  .note {
+    background: #141f35; border-left: 3px solid var(--amber);
+    padding: 9px 12px; border-radius: 6px; font-size: 0.86rem; color: #e2e8f0; margin-top: 10px;
+  }
+  footer { text-align: center; color: var(--muted); font-size: 0.8rem; margin-top: 20px; }
   a { color: var(--accent); }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <h1>HXZ 878 Firmware Patcher</h1>
+    <h1>HXZ 878 Firmware <span class="badge">Web Patcher + Flasher</span></h1>
     <div class="sub">
-      100% client-side patcher for AnyTone <strong>AT-D878UVII Plus</strong> &amp; <strong>AT-D878UV</strong> V4.00.<br/>
-      Your stock <code>.CDD</code> never leaves your device — no Python or compiler needed.
+      1-stop browser tool for <strong>AnyTone AT-D878UVII Plus</strong> &amp; <strong>AT-D878UV</strong> (V4.00).<br/>
+      Patch, roll back to any GitHub release, load custom builds, and flash over USB — 100% locally in your browser.
     </div>
   </header>
 
+  <!-- STEP 1: SELECT SOURCE -->
   <div class="card">
-    <h2>1. Select Official Stock V4.00 Firmware (<code>.CDD</code>)</h2>
+    <h2><span class="step-num">1</span> Choose Firmware Version or Custom File</h2>
+    <div class="tabs">
+      <button type="button" class="tab active" data-mode="release">GitHub Release (Latest / Rollback)</button>
+      <button type="button" class="tab" data-mode="custom-patch">Local Custom Patch (.hxzp)</button>
+      <button type="button" class="tab" data-mode="direct-fw">Direct Firmware (.CDD / .bin — Custom or Stock)</button>
+    </div>
+
+    <!-- Mode A: GitHub Releases -->
+    <div id="pane-release">
+      <div class="row">
+        <select id="releaseSelect"><option>Loading releases from GitHub...</option></select>
+        <a class="btn secondary" id="apkLink" href="https://github.com/DGxInfinitY/HXZ-878-Firmware/releases/latest" target="_blank" rel="noopener">Android KISS Bridge APK</a>
+      </div>
+      <div id="releaseMeta" class="muted" style="margin-top:8px;"></div>
+    </div>
+
+    <!-- Mode B: Custom .hxzp patch -->
+    <div id="pane-custom-patch" style="display:none;">
+      <div id="patchDrop" class="dropzone" tabindex="0">
+        <strong>Drop your custom <code>.hxzp</code> patch file here</strong>
+        <span>Created with <code>tools/hxz_patch.py make</code> — then supply the official stock V4.00 <code>.CDD</code> in Step 2</span>
+        <div style="margin-top:10px;"><button type="button" class="btn secondary" id="patchPickBtn">Choose .hxzp Patch</button></div>
+        <input type="file" id="patchInput" accept=".hxzp" />
+      </div>
+      <div id="patchInfo" class="status info"></div>
+    </div>
+
+    <!-- Mode C: Direct firmware (.CDD / .bin) -->
+    <div id="pane-direct-fw" style="display:none;">
+      <div class="muted">
+        Use this mode to flash an already-built custom <code>.CDD</code> / <code>.bin</code> directly over USB, or to <strong>roll back to unmodified stock AnyTone firmware</strong>.
+      </div>
+    </div>
+  </div>
+
+  <!-- STEP 2: LOAD STOCK .CDD (OR DIRECT FIRMWARE) -->
+  <div class="card">
+    <h2><span class="step-num">2</span> <span id="step2Title">Drop Official Stock V4.00 Firmware (<code>.CDD</code>)</span></h2>
     <div id="dropzone" class="dropzone" tabindex="0">
-      <strong>Drop <code>D878UVII_V4.00_20250725.CDD</code> or <code>D878UV_V4.00_20250725.CDD</code> here</strong>
-      <span>or click to choose the file from your computer / phone</span>
-      <div><button type="button" class="btn" id="pickBtn">Choose Stock .CDD</button></div>
+      <strong id="dropTitle">Drop <code>D878UVII_V4.00_20250725.CDD</code> or <code>D878UV_V4.00_20250725.CDD</code> here</strong>
+      <span id="dropSub">Auto-detects UVII Plus vs UV by SHA-256; your stock file never leaves your computer</span>
+      <div style="margin-top:10px;"><button type="button" class="btn" id="pickBtn">Choose Firmware File</button></div>
       <input type="file" id="fileInput" accept=".CDD,.cdd,.bin" />
     </div>
     <div id="status" class="status"></div>
-    <div id="dlRow" style="display:none; margin-top:12px;">
-      <button type="button" class="btn" id="dlZipBtn">Download Ready-to-Flash ZIP (.CDD + .CDI + .spi)</button>
+    <div id="dlRow" class="row" style="display:none; margin-top:12px;">
+      <button type="button" class="btn secondary" id="dlZipBtn">Download ZIP (.CDD + .CDI + .spi)</button>
       <button type="button" class="btn secondary" id="dlCddBtn">Download .CDD Only</button>
     </div>
   </div>
 
+  <!-- STEP 3: WEB SERIAL USB FLASHER -->
   <div class="card">
-    <h2>2. Included HXZ 878 Firmware Mods (v1.4)</h2>
-    <ul>
-      <li><strong>Wireless BLE KISS TNC (<code>tnc v2</code>):</strong> 1200-baud AX.25 KISS TNC over USB and stock Bluetooth BLE (<code>0xFFE1</code>) — zero BT-chip reflashing, works with <strong>AnyTone KISS Bridge</strong> on Android (APRS++, APRSdroid, WoAD) and <code>tools/bt_kiss.py</code> on Linux.</li>
-      <li><strong>On-Device Satellite Tracker (<code>sat v1</code>):</strong> Vallado SGP4 pass predictor, live GPS observer lock, polar sky radar, and Doppler RX/TX tuning. Update TLEs via <code>tools/sat_update.py</code>.</li>
-      <li><strong>New Signal Scope (<code>scope v3</code>):</strong> 3–4× faster sweeps (2 m in 0.8 s, full VHF in 11 s), lists up to 40 signals, <code>#</code> one-key live listen, 9 ranges, 30 s peak hold, plus Main Menu launcher &amp; icon.</li>
-      <li><strong>Upgraded AIS Receiver (<code>ais v2</code>):</strong> Retrained equalizer with low-cut disabled (weak-signal decode 0% → 32%, strong 69% → 96%) + Main Menu <code>Ch A / -&gt;Ch B / Exit</code> launcher.</li>
-      <li><strong>Battery Display Toggle (<code>volts v2</code>):</strong> Switch between exact voltage and stock bars in <em>Menu → Settings → Radio Set → Display Func</em>.</li>
-      <li><strong>Core Kitchen Mods:</strong> Band unlock r1, debug channel v2, <code>fastscan</code> (VFO-scan lockup fixed), <code>scanstay</code>, <code>knobmenu</code>, <code>finevol</code>, <code>dmrmodem</code>, and buttonless <code>selfflash</code>.</li>
-    </ul>
-    <div class="links">
-      <a class="btn" href="https://github.com/DGxInfinitY/HXZ-878-Firmware/releases/latest">Download AnyTone KISS Bridge APK</a>
-      <a class="btn secondary" href="https://github.com/DGxInfinitY/HXZ-878-Firmware/blob/master/android/anytone_kiss_bridge/README.md">Android Bridge Guide</a>
-      <a class="btn secondary" href="https://github.com/DGxInfinitY/HXZ-878-Firmware/blob/master/docs/features.md">Feature Guide</a>
-      <a class="btn secondary" href="https://github.com/DGxInfinitY/HXZ-878-Firmware">GitHub Repo</a>
+    <h2><span class="step-num">3</span> Flash Radio Over USB (Web Serial)</h2>
+    <div id="serialUnsupported" class="note" style="display:none; border-left-color:var(--red);">
+      <strong>Web Serial is not supported in this browser.</strong> Use <strong>Chrome, Edge, or Opera</strong> on Windows, Linux, macOS, or ChromeOS to flash directly from this page — or use the <em>Download ZIP</em> button above and flash with AnyTone CPS / <code>tools/flash.py</code>.
+    </div>
+    <div id="serialControls">
+      <div class="muted">
+        Connect your AnyTone USB cable (<code>28e9:018a</code>). The flasher automatically picks the best method:
+        <ul>
+          <li><strong>Already running HXZ / kitchen firmware (with <code>selfflash</code>):</strong> Leave the radio powered on normally — buttonless self-flash updates only changed 4 KB blocks + verifies all 241 blocks in <strong>~4 seconds</strong>.</li>
+          <li><strong>Stock firmware / first flash / recovery:</strong> Power the radio <strong>OFF</strong>, then turn it <strong>ON holding <code>PTT + PF3</code></strong> (red LED blinking), then click Flash (~65 s).</li>
+        </ul>
+      </div>
+      <div class="row" style="margin-top:12px;">
+        <button type="button" class="btn green" id="flashBtn" disabled>Connect &amp; Flash Radio</button>
+        <label class="chk"><input type="checkbox" id="forceBootChk" /> Force Bootloader Mode (PTT+PF3)</label>
+        <label class="chk"><input type="checkbox" id="forceAllChk" /> Rewrite all blocks (self-flash)</label>
+      </div>
+      <div class="note">
+        <strong>Safety:</strong> Model mismatch is automatically refused (UVII vs UV checked from initial SP). The stock bootloader at <code>0x08000000</code> is never touched — if USB ever unplugs mid-flash, holding <code>PTT + PF3</code> at power-on always recovers the radio. Back up your codeplug first!
+      </div>
+      <div id="progWrap" class="prog-wrap">
+        <div id="progBar" class="prog-bar"></div>
+        <div id="progTxt" class="prog-txt">0%</div>
+      </div>
+      <div id="flashLog" class="logbox"></div>
     </div>
   </div>
 
+  <!-- LINKS & DOCS -->
   <div class="card">
-    <h2>3. Flashing Tips</h2>
-    <ul>
-      <li><strong>Back up your radio first</strong> (codeplug via CPS/qdmr, and NAND backup via <code>tools/radio.py dump</code>).</li>
-      <li><strong>Windows:</strong> unzip the downloaded package and flash the <code>.CDD/.CDI/.spi</code> trio with AnyTone CPS Firmware Update (power on holding <strong>PTT + PF3</strong>).</li>
-      <li><strong>Linux:</strong> run <code>.venv/bin/python tools/flash.py &lt;unzipped_dir&gt;</code> (uses bootloader first time, then buttonless self-flash for future updates).</li>
-    </ul>
+    <h2>Resources &amp; Build Your Own</h2>
+    <div class="muted">
+      Want a custom mix of mods or to hack on the firmware yourself? Clone the repo and build locally with <code>patches/modbuild.py</code>, generate your own <code>.hxzp</code> with <code>tools/hxz_patch.py</code>, or flash directly from this page!
+    </div>
+    <div class="links">
+      <a class="btn secondary" href="https://github.com/DGxInfinitY/HXZ-878-Firmware">GitHub Repository</a>
+      <a class="btn secondary" href="https://github.com/DGxInfinitY/HXZ-878-Firmware/releases">All Releases</a>
+      <a class="btn secondary" href="https://github.com/DGxInfinitY/HXZ-878-Firmware/blob/master/android/anytone_kiss_bridge/README.md">Android BLE KISS Guide</a>
+      <a class="btn secondary" href="https://github.com/DGxInfinitY/HXZ-878-Firmware/blob/master/docs/features.md">Firmware Feature Guide</a>
+      <a class="btn secondary" href="https://github.com/DGxInfinitY/HXZ-878-Firmware/blob/master/docs/mods.md">Mod Developer Docs</a>
+    </div>
   </div>
 
   <footer>
-    HXZ 878 Firmware hosts only ~36 KB sparse binary delta patches containing original mod code (zero vendor firmware bytes).
+    HXZ 878 Firmware hosts only ~44 KB sparse binary delta patches containing original mod code (zero vendor firmware bytes).
   </footer>
 </div>
 
 <script>
-const PATCHES = [
+const REPO = "DGxInfinitY/HXZ-878-Firmware";
+const APP_BASE = 0x08004000;
+const FL_HI = 0x080F5000;
+const IMG_MAX = 0x080F5800 - APP_BASE;
+const BLOCK = 0x1000;
+const SP_UV   = 0x20015720;
+const SP_UVII = 0x20015858;
+const STOCK_MODELS = [
+  { key: "uvii", model: "AT-D878UVII Plus (V4.00)", tag: "D878UV2", stem: "D878UVII_V4.00_20250725", sp: SP_UVII, stockLen: 931392 },
+  { key: "uv",   model: "AT-D878UV (V4.00)",        tag: "D878UV",  stem: "D878UV_V4.00_20250725",   sp: SP_UV,   stockLen: 931328 }
+];
+
+// Fallback manifest if GitHub API is offline or rate-limited
+const FALLBACK_RELEASES = [
   {
-    model: "D878UVII Plus (V4.00)",
-    tag: "D878UV2",
-    stem: "D878UVII_V4.00_20250725",
-    zipName: "HXZ_D878UVII_V4.00_v1.4.zip",
-    stockLen: 931392,
-    stockSha: "8f840cfcfc1b21f5e74f63274616fd0d41379497b1e39f1e98bb1d8d4a7c07e3",
-    url: "./patches/HXZ_D878UVII_V4.00_v1.4.hxzp"
-  },
-  {
-    model: "D878UV (V4.00)",
-    tag: "D878UV",
-    stem: "D878UV_V4.00_20250725",
-    zipName: "HXZ_D878UV_V4.00_v1.4.zip",
-    stockLen: 931328,
-    stockSha: "aae150dc3ff767b54a8364a8467367d22a1b43b8d9a2232c191a10461b5cf6d5",
-    url: "./patches/HXZ_D878UV_V4.00_v1.4.hxzp"
+    tag: "v1.4",
+    name: "HXZ 878 Firmware v1.4 (Local fallback)",
+    date: "",
+    apkUrl: "https://github.com/" + REPO + "/releases/latest",
+    patches: {
+      uvii: ["./patches/HXZ_D878UVII_V4.00_v1.4.hxzp"],
+      uv:   ["./patches/HXZ_D878UV_V4.00_v1.4.hxzp"]
+    }
   }
 ];
 
+let mode = "release"; // "release" | "custom-patch" | "direct-fw"
+let releases = [];
+let customPatchBytes = null;
+let customPatchInfo = null;
+let lastStockFile = null;
+let readyImage = null; // { model, tag, stem, sp, cdd: Uint8Array, zip: Uint8Array, hasSelfflash: bool, label: string }
+
+const releaseSelect = document.getElementById("releaseSelect");
+const releaseMeta = document.getElementById("releaseMeta");
+const apkLink = document.getElementById("apkLink");
+const patchDrop = document.getElementById("patchDrop");
+const patchInput = document.getElementById("patchInput");
+const patchPickBtn = document.getElementById("patchPickBtn");
+const patchInfo = document.getElementById("patchInfo");
 const dropzone = document.getElementById("dropzone");
 const fileInput = document.getElementById("fileInput");
 const pickBtn = document.getElementById("pickBtn");
+const step2Title = document.getElementById("step2Title");
+const dropTitle = document.getElementById("dropTitle");
+const dropSub = document.getElementById("dropSub");
 const statusEl = document.getElementById("status");
 const dlRow = document.getElementById("dlRow");
 const dlZipBtn = document.getElementById("dlZipBtn");
 const dlCddBtn = document.getElementById("dlCddBtn");
+const flashBtn = document.getElementById("flashBtn");
+const forceBootChk = document.getElementById("forceBootChk");
+const forceAllChk = document.getElementById("forceAllChk");
+const progWrap = document.getElementById("progWrap");
+const progBar = document.getElementById("progBar");
+const progTxt = document.getElementById("progTxt");
+const flashLog = document.getElementById("flashLog");
 
-let lastOutput = null;
-
-function setStatus(msg, cls) {
-  statusEl.style.display = "block";
-  statusEl.className = "status " + cls;
-  statusEl.textContent = msg;
+if (!("serial" in navigator)) {
+  document.getElementById("serialUnsupported").style.display = "block";
+  flashBtn.style.display = "none";
 }
 
+// ---------------- Helpers: hex, SHA-256, CRC32, gzip, CDI/spi, ZIP ----------------
 function toHex(buf) {
   return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
 }
 
 async function sha256Hex(u8) {
-  const hash = await crypto.subtle.digest("SHA-256", u8);
-  return toHex(hash);
+  return toHex(await crypto.subtle.digest("SHA-256", u8));
 }
 
 async function gunzip(u8) {
   const ds = new DecompressionStream("gzip");
-  const writer = ds.writable.getWriter();
-  writer.write(u8);
-  writer.close();
-  const ab = await new Response(ds.readable).arrayBuffer();
-  return new Uint8Array(ab);
+  const w = ds.writable.getWriter();
+  w.write(u8); w.close();
+  return new Uint8Array(await new Response(ds.readable).arrayBuffer());
+}
+
+const CRC_TAB = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+
+function crc32(u8, off = 0, len = u8.length - off) {
+  let c = 0xFFFFFFFF;
+  for (let i = 0; i < len; i++) c = CRC_TAB[(c ^ u8[off + i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
 }
 
 function makeCdi(size) {
@@ -217,7 +378,7 @@ function makeCdi(size) {
   const name = "D878UV_1G.bin\0";
   for (let i = 0; i < name.length; i++) b[i] = name.charCodeAt(i);
   const dv = new DataView(b.buffer);
-  dv.setUint32(256, 0x08004000, true);
+  dv.setUint32(256, APP_BASE, true);
   dv.setUint32(260, size, true);
   b.fill(0, 264, 278);
   b[270] = 1;
@@ -239,191 +400,758 @@ function makeSpi(tag, size) {
   return b;
 }
 
-// Minimal uncompressed (STORE) ZIP builder with standard IEEE CRC32 (zero dependencies)
-const CRC_TAB = (() => {
-  const t = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) {
-    let c = i;
-    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
-    t[i] = c >>> 0;
-  }
-  return t;
-})();
-
-function crc32(u8) {
-  let c = 0xFFFFFFFF;
-  for (let i = 0; i < u8.length; i++) c = CRC_TAB[(c ^ u8[i]) & 0xFF] ^ (c >>> 8);
-  return (c ^ 0xFFFFFFFF) >>> 0;
-}
-
 function buildZip(files) {
   const enc = new TextEncoder();
-  const localParts = [];
-  const cdParts = [];
+  const localParts = [], cdParts = [];
   let offset = 0;
   for (const f of files) {
     const nameBytes = enc.encode(f.name);
     const data = f.data;
     const crc = crc32(data);
-
     const lh = new Uint8Array(30 + nameBytes.length);
     const lv = new DataView(lh.buffer);
-    lv.setUint32(0, 0x04034b50, true);
-    lv.setUint16(4, 20, true);
-    lv.setUint32(14, crc, true);
-    lv.setUint32(18, data.length, true);
-    lv.setUint32(22, data.length, true);
-    lv.setUint16(26, nameBytes.length, true);
-    lh.set(nameBytes, 30);
+    lv.setUint32(0, 0x04034b50, true); lv.setUint16(4, 20, true);
+    lv.setUint32(14, crc, true); lv.setUint32(18, data.length, true); lv.setUint32(22, data.length, true);
+    lv.setUint16(26, nameBytes.length, true); lh.set(nameBytes, 30);
     localParts.push(lh, data);
 
     const cd = new Uint8Array(46 + nameBytes.length);
     const cv = new DataView(cd.buffer);
-    cv.setUint32(0, 0x02014b50, true);
-    cv.setUint16(4, 20, true);
-    cv.setUint16(6, 20, true);
-    cv.setUint32(16, crc, true);
-    cv.setUint32(20, data.length, true);
-    cv.setUint32(24, data.length, true);
-    cv.setUint16(28, nameBytes.length, true);
-    cv.setUint32(42, offset, true);
-    cd.set(nameBytes, 46);
+    cv.setUint32(0, 0x02014b50, true); cv.setUint16(4, 20, true); cv.setUint16(6, 20, true);
+    cv.setUint32(16, crc, true); cv.setUint32(20, data.length, true); cv.setUint32(24, data.length, true);
+    cv.setUint16(28, nameBytes.length, true); cv.setUint32(42, offset, true); cd.set(nameBytes, 46);
     cdParts.push(cd);
-
     offset += lh.length + data.length;
   }
   const cdSize = cdParts.reduce((s, a) => s + a.length, 0);
   const eocd = new Uint8Array(22);
   const ev = new DataView(eocd.buffer);
-  ev.setUint32(0, 0x06054b50, true);
-  ev.setUint16(8, files.length, true);
-  ev.setUint16(10, files.length, true);
-  ev.setUint32(12, cdSize, true);
-  ev.setUint32(16, offset, true);
-
-  const total = offset + cdSize + eocd.length;
-  const out = new Uint8Array(total);
+  ev.setUint32(0, 0x06054b50, true); ev.setUint16(8, files.length, true); ev.setUint16(10, files.length, true);
+  ev.setUint32(12, cdSize, true); ev.setUint32(16, offset, true);
+  const out = new Uint8Array(offset + cdSize + eocd.length);
   let p = 0;
-  for (const part of [...localParts, ...cdParts, eocd]) {
-    out.set(part, p);
-    p += part.length;
-  }
+  for (const part of [...localParts, ...cdParts, eocd]) { out.set(part, p); p += part.length; }
   return out;
 }
 
 function downloadBlob(u8, filename, mime) {
   const url = URL.createObjectURL(new Blob([u8], { type: mime }));
   const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
-async function handleFile(file) {
-  dlRow.style.display = "none";
-  lastOutput = null;
-  setStatus("Hashing " + file.name + " (" + file.size.toLocaleString() + " bytes)...", "info");
+function detectModelFromSp(sp) {
+  if (sp === SP_UVII) return STOCK_MODELS[0];
+  if (sp === SP_UV)   return STOCK_MODELS[1];
+  return null;
+}
+
+function imageHasSelfflash(img) {
+  const o = 0x080E7800 - APP_BASE;
+  if (img.length < o + 16) return false;
+  const sig = String.fromCharCode(...img.slice(o, o + 8));
+  if (sig !== "D878MODS") return false;
+  const n = new DataView(img.buffer, img.byteOffset, img.byteLength).getUint16(o + 10, true);
+  for (let i = 0; i < n; i++) {
+    const nm = String.fromCharCode(...img.slice(o + 16 + 32 * i, o + 28 + 32 * i)).replace(/\0.*/, "");
+    if (nm === "selfflash") return true;
+  }
+  return false;
+}
+
+function parseHxzpHeader(u8) {
+  if (u8.length < 96) throw new Error("Patch file too short");
+  const magic = String.fromCharCode(u8[0], u8[1], u8[2], u8[3]);
+  if (magic !== "HXZP") throw new Error("Not a valid HXZP patch file");
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const ver = dv.getUint16(4, true);
+  if (ver !== 1) throw new Error("Unsupported HXZP version " + ver);
+  return {
+    flags: dv.getUint16(6, true),
+    stockLen: dv.getUint32(8, true),
+    outLen: dv.getUint32(12, true),
+    stockSha: toHex(u8.slice(16, 48)),
+    outSha: toHex(u8.slice(48, 80)),
+    hunkCount: dv.getUint32(80, true),
+    modelTag: String.fromCharCode(...u8.slice(84, 96)).replace(/\0.*/, "")
+  };
+}
+
+async function applyHxzp(patchBytes, stockBytes) {
+  const hdr = parseHxzpHeader(patchBytes);
+  const gotStockSha = await sha256Hex(stockBytes);
+  if (stockBytes.length !== hdr.stockLen || gotStockSha !== hdr.stockSha) {
+    throw new Error(
+      "Stock .CDD does not match this patch (" + hdr.modelTag + "):\n" +
+      "  Got:      " + stockBytes.length + " B, SHA " + gotStockSha.slice(0, 16) + "...\n" +
+      "  Expected: " + hdr.stockLen + " B, SHA " + hdr.stockSha.slice(0, 16) + "..."
+    );
+  }
+  const payload = (hdr.flags & 1) ? await gunzip(patchBytes.slice(96)) : patchBytes.slice(96);
+  const pv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
+  const out = new Uint8Array(hdr.outLen).fill(0xFF);
+  out.set(stockBytes.subarray(0, Math.min(stockBytes.length, hdr.outLen)), 0);
+  let pos = 0;
+  for (let k = 0; k < hdr.hunkCount; k++) {
+    const off = pv.getUint32(pos, true);
+    const len = pv.getUint32(pos + 4, true);
+    pos += 8;
+    out.set(payload.subarray(pos, pos + len), off);
+    pos += len;
+  }
+  const gotOutSha = await sha256Hex(out);
+  if (gotOutSha !== hdr.outSha) {
+    throw new Error("Patched output SHA-256 verification failed!");
+  }
+  return { out, hdr, outSha: gotOutSha };
+}
+
+function setStatus(msg, cls) {
+  statusEl.style.display = "block";
+  statusEl.className = "status " + cls;
+  statusEl.textContent = msg;
+}
+
+function logFlash(msg) {
+  flashLog.style.display = "block";
+  const ts = new Date().toTimeString().slice(0, 8);
+  flashLog.textContent += "[" + ts + "] " + msg + "\n";
+  flashLog.scrollTop = flashLog.scrollHeight;
+}
+
+function setProgress(pct, label) {
+  progWrap.style.display = "block";
+  progBar.style.width = Math.max(0, Math.min(100, pct)).toFixed(1) + "%";
+  progTxt.textContent = label;
+}
+
+// ---------------- Dynamic GitHub Releases loader ----------------
+async function loadReleases() {
   try {
-    const stock = new Uint8Array(await file.arrayBuffer());
-    const sha = await sha256Hex(stock);
-    // Match against all patches (fetch header to verify exact SHA)
-    let matched = null;
-    for (const p of PATCHES) {
-      if (stock.length === p.stockLen) {
-        const resp = await fetch(p.url);
-        if (!resp.ok) throw new Error("Failed to fetch patch " + p.url + " (HTTP " + resp.status + ")");
-        const patchBytes = new Uint8Array(await resp.arrayBuffer());
-        const hdrSha = toHex(patchBytes.slice(16, 48));
-        if (hdrSha === sha) {
-          matched = { cfg: p, patchBytes };
-          break;
+    const resp = await fetch("https://api.github.com/repos/" + REPO + "/releases?per_page=25");
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    const data = await resp.json();
+    const list = [];
+    for (const rel of data) {
+      if (rel.draft) continue;
+      const patches = {};
+      let apkUrl = null;
+      for (const a of (rel.assets || [])) {
+        if (a.name.endsWith(".hxzp")) {
+          // Fetch CORS-free from raw.githubusercontent.com at this tag (or ./patches/ fallback for v1.3)
+          const urls = [
+            "https://raw.githubusercontent.com/" + REPO + "/" + encodeURIComponent(rel.tag_name) + "/docs/patches/" + encodeURIComponent(a.name),
+            "./patches/" + encodeURIComponent(a.name)
+          ];
+          if (/UVII|UV2/i.test(a.name)) patches.uvii = urls;
+          else if (/UV_/i.test(a.name)) patches.uv = urls;
+        } else if (a.name.endsWith(".apk")) {
+          apkUrl = a.browser_download_url;
         }
       }
+      if (patches.uvii || patches.uv) {
+        list.push({
+          tag: rel.tag_name,
+          name: rel.name || rel.tag_name,
+          date: (rel.published_at || "").slice(0, 10),
+          url: rel.html_url,
+          apkUrl,
+          patches
+        });
+      }
     }
-    if (!matched) {
+    releases = list.length ? list : FALLBACK_RELEASES;
+  } catch (e) {
+    releases = FALLBACK_RELEASES;
+  }
+  releaseSelect.innerHTML = "";
+  releases.forEach((r, idx) => {
+    const opt = document.createElement("option");
+    opt.value = String(idx);
+    opt.textContent = r.tag + (idx === 0 ? " (Latest)" : " (Rollback)") + " — " + r.name + (r.date ? " [" + r.date + "]" : "");
+    releaseSelect.appendChild(opt);
+  });
+  updateReleaseMeta();
+}
+
+function currentRelease() {
+  return releases[parseInt(releaseSelect.value, 10) || 0] || FALLBACK_RELEASES[0];
+}
+
+function updateReleaseMeta() {
+  const r = currentRelease();
+  const models = [r.patches.uvii ? "D878UVII Plus" : null, r.patches.uv ? "D878UV" : null].filter(Boolean).join(" & ");
+  releaseMeta.innerHTML =
+    "Selected: <strong>" + r.tag + "</strong> (" + models + ")" +
+    (r.url ? ' · <a href="' + r.url + '" target="_blank" rel="noopener">Release notes</a>' : "");
+  if (r.apkUrl) {
+    apkLink.href = r.apkUrl;
+    apkLink.style.display = "inline-block";
+  } else {
+    apkLink.href = "https://github.com/" + REPO + "/releases/latest";
+  }
+  if (mode === "release" && lastStockFile) {
+    handleMainFile(lastStockFile);
+  }
+}
+
+// ---------------- Mode switching ----------------
+document.querySelectorAll(".tab").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
+    btn.classList.add("active");
+    mode = btn.dataset.mode;
+    document.getElementById("pane-release").style.display = mode === "release" ? "block" : "none";
+    document.getElementById("pane-custom-patch").style.display = mode === "custom-patch" ? "block" : "none";
+    document.getElementById("pane-direct-fw").style.display = mode === "direct-fw" ? "block" : "none";
+    if (mode === "direct-fw") {
+      step2Title.innerHTML = "Drop Ready-to-Flash Firmware (<code>.CDD</code> or <code>.bin</code>)";
+      dropTitle.innerHTML = "Drop any custom <code>.CDD</code> / <code>.bin</code> or official stock V4.00 <code>.CDD</code> here";
+      dropSub.textContent = "Verified for valid Cortex-M4 vector table & radio model — ready to flash directly over USB";
+    } else {
+      step2Title.innerHTML = "Drop Official Stock V4.00 Firmware (<code>.CDD</code>)";
+      dropTitle.innerHTML = "Drop <code>D878UVII_V4.00_20250725.CDD</code> or <code>D878UV_V4.00_20250725.CDD</code> here";
+      dropSub.textContent = "Auto-detects UVII Plus vs UV by SHA-256; your stock file never leaves your computer";
+    }
+    readyImage = null;
+    flashBtn.disabled = true;
+    dlRow.style.display = "none";
+    statusEl.style.display = "none";
+  });
+});
+
+// ---------------- Custom .hxzp file loader ----------------
+async function handlePatchFile(file) {
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const hdr = parseHxzpHeader(bytes);
+    customPatchBytes = bytes;
+    customPatchInfo = hdr;
+    patchInfo.style.display = "block";
+    patchInfo.className = "status ok";
+    patchInfo.textContent =
+      "Loaded custom patch: " + file.name + " (" + bytes.length.toLocaleString() + " B)\n" +
+      "Target model: " + hdr.modelTag + " | " + hdr.hunkCount + " hunks | Output SHA: " + hdr.outSha.slice(0, 16) + "...";
+    if (lastStockFile) handleMainFile(lastStockFile);
+  } catch (e) {
+    customPatchBytes = null;
+    customPatchInfo = null;
+    patchInfo.style.display = "block";
+    patchInfo.className = "status err";
+    patchInfo.textContent = "Invalid patch file: " + e.message;
+  }
+}
+
+// ---------------- Main file handler (Step 2) ----------------
+async function handleMainFile(file) {
+  lastStockFile = file;
+  readyImage = null;
+  flashBtn.disabled = true;
+  dlRow.style.display = "none";
+  setStatus("Reading " + file.name + " (" + file.size.toLocaleString() + " bytes)...", "info");
+
+  try {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    if (mode === "direct-fw") {
+      if (bytes.length < 0x1000 || bytes.length > IMG_MAX) {
+        throw new Error("Unexpected firmware size (" + bytes.length + " B; max " + IMG_MAX + " B)");
+      }
+      const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const sp = dv.getUint32(0, true);
+      const reset = dv.getUint32(4, true) & ~1;
+      const m = detectModelFromSp(sp);
+      if (!m || reset < APP_BASE || reset >= 0x080F5800) {
+        throw new Error("File does not look like a valid D878UV / D878UVII firmware image (SP=0x" + sp.toString(16) + ", reset=0x" + reset.toString(16) + ")");
+      }
+      const sha = await sha256Hex(bytes);
+      const sf = imageHasSelfflash(bytes);
+      const zip = buildZip([
+        { name: m.stem + ".CDD", data: bytes },
+        { name: m.stem + ".CDI", data: makeCdi(bytes.length) },
+        { name: m.stem + ".spi", data: makeSpi(m.tag, bytes.length) }
+      ]);
+      readyImage = {
+        model: m.model, tag: m.tag, stem: m.stem, sp: m.sp,
+        cdd: bytes, zip, zipName: file.name.replace(/\.(cdd|bin)$/i, "") + "_trio.zip",
+        hasSelfflash: sf, label: file.name
+      };
       setStatus(
-        "Unrecognized firmware file!\n" +
-        "Got: " + file.name + " (" + stock.length + " bytes, SHA-256: " + sha.slice(0, 16) + "...)\n" +
-        "Please supply the official unmodified AnyTone V4.00 .CDD\n" +
-        "(D878UVII_V4.00_20250725.CDD = 931,392 B or D878UV_V4.00_20250725.CDD = 931,328 B).",
-        "err"
+        "DIRECT FIRMWARE READY TO FLASH!\n" +
+        "Model:     " + m.model + " (SP 0x" + sp.toString(16) + ")\n" +
+        "Size:      " + bytes.length.toLocaleString() + " bytes | selfflash mod: " + (sf ? "YES" : "NO (stock/bootloader)") + "\n" +
+        "SHA-256:   " + sha,
+        "ok"
       );
+      dlRow.style.display = "flex";
+      flashBtn.disabled = false;
       return;
     }
 
-    const { cfg, patchBytes } = matched;
-    const dv = new DataView(patchBytes.buffer, patchBytes.byteOffset, patchBytes.byteLength);
-    const magic = String.fromCharCode(patchBytes[0], patchBytes[1], patchBytes[2], patchBytes[3]);
-    if (magic !== "HXZP") throw new Error("Invalid HXZP patch file");
-    const flags = dv.getUint16(6, true);
-    const outLen = dv.getUint32(12, true);
-    const wantOutSha = toHex(patchBytes.slice(48, 80));
-    const hunkCount = dv.getUint32(80, true);
-
-    setStatus("Matched " + cfg.model + "! Applying " + hunkCount + " patch hunks...", "info");
-    const payload = (flags & 1) ? await gunzip(patchBytes.slice(96)) : patchBytes.slice(96);
-    const pv = new DataView(payload.buffer, payload.byteOffset, payload.byteLength);
-
-    const out = new Uint8Array(outLen);
-    out.fill(0xFF);
-    out.set(stock.subarray(0, Math.min(stock.length, outLen)), 0);
-
-    let pos = 0;
-    for (let k = 0; k < hunkCount; k++) {
-      const off = pv.getUint32(pos, true);
-      const len = pv.getUint32(pos + 4, true);
-      pos += 8;
-      out.set(payload.subarray(pos, pos + len), off);
-      pos += len;
+    // Patching modes: release or custom-patch
+    let patchBytes = null;
+    let relTag = "custom";
+    if (mode === "custom-patch") {
+      if (!customPatchBytes) {
+        setStatus("Load a custom .hxzp patch in Step 1 first.", "warn");
+        return;
+      }
+      patchBytes = customPatchBytes;
+    } else {
+      const rel = currentRelease();
+      relTag = rel.tag;
+      const stockSha = await sha256Hex(bytes);
+      const candidates = [];
+      if (bytes.length === STOCK_MODELS[0].stockLen && rel.patches.uvii) candidates.push(...rel.patches.uvii);
+      if (bytes.length === STOCK_MODELS[1].stockLen && rel.patches.uv) candidates.push(...rel.patches.uv);
+      if (!candidates.length) {
+        if (rel.patches.uvii) candidates.push(...rel.patches.uvii);
+        if (rel.patches.uv) candidates.push(...rel.patches.uv);
+      }
+      setStatus("Fetching " + rel.tag + " patch for " + file.name + "...", "info");
+      for (const url of candidates) {
+        const resp = await fetch(url);
+        if (!resp.ok) continue;
+        const pb = new Uint8Array(await resp.arrayBuffer());
+        const hdr = parseHxzpHeader(pb);
+        if (hdr.stockSha === stockSha && hdr.stockLen === bytes.length) {
+          patchBytes = pb;
+          break;
+        }
+      }
+      if (!patchBytes) {
+        throw new Error(
+          "Stock .CDD did not match any patch in release " + rel.tag + ".\n" +
+          "Got: " + file.name + " (" + bytes.length + " B, SHA " + stockSha.slice(0, 16) + "...)\n" +
+          "Use the official unmodified AnyTone V4.00 .CDD (D878UVII = 931,392 B or D878UV = 931,328 B)."
+        );
+      }
     }
 
-    const gotSha = await sha256Hex(out);
-    if (gotSha !== wantOutSha) {
-      throw new Error("Output SHA-256 mismatch! Got " + gotSha + ", expected " + wantOutSha);
-    }
-
-    const cdi = makeCdi(out.length);
-    const spi = makeSpi(cfg.tag, out.length);
+    const { out, hdr, outSha } = await applyHxzp(patchBytes, bytes);
+    const sp = new DataView(out.buffer, out.byteOffset, out.byteLength).getUint32(0, true);
+    const m = detectModelFromSp(sp) || (hdr.modelTag === "D878UV2" ? STOCK_MODELS[0] : STOCK_MODELS[1]);
+    const sf = imageHasSelfflash(out);
     const zip = buildZip([
-      { name: cfg.stem + ".CDD", data: out },
-      { name: cfg.stem + ".CDI", data: cdi },
-      { name: cfg.stem + ".spi", data: spi }
+      { name: m.stem + ".CDD", data: out },
+      { name: m.stem + ".CDI", data: makeCdi(out.length) },
+      { name: m.stem + ".spi", data: makeSpi(m.tag, out.length) }
     ]);
-
-    lastOutput = { cfg, cdd: out, zip };
+    readyImage = {
+      model: m.model, tag: m.tag, stem: m.stem, sp: m.sp,
+      cdd: out, zip,
+      zipName: "HXZ_" + (m.tag === "D878UV2" ? "D878UVII" : "D878UV") + "_V4.00_" + relTag + ".zip",
+      hasSelfflash: sf, label: "HXZ " + relTag + " (" + m.model + ")"
+    };
     setStatus(
-      "PATCH VERIFIED OK!\n" +
-      "Model:   " + cfg.model + "\n" +
-      "Output:  " + cfg.stem + ".CDD (" + out.length.toLocaleString() + " bytes)\n" +
-      "SHA-256: " + gotSha + "\n" +
-      "Ready to download and flash!",
+      "PATCH VERIFIED BIT-EXACT!\n" +
+      "Release:   " + relTag + " | Model: " + m.model + "\n" +
+      "Output:    " + m.stem + ".CDD (" + out.length.toLocaleString() + " B) | selfflash: " + (sf ? "YES" : "NO") + "\n" +
+      "SHA-256:   " + outSha,
       "ok"
     );
-    dlRow.style.display = "block";
+    dlRow.style.display = "flex";
+    flashBtn.disabled = false;
   } catch (e) {
     setStatus("ERROR: " + e.message, "err");
   }
 }
 
-pickBtn.addEventListener("click", (e) => { e.stopPropagation(); fileInput.click(); });
+// ---------------- Web Serial Buffered Reader ----------------
+class SerialLink {
+  constructor(port) {
+    this.port = port;
+    this.buf = new Uint8Array(0);
+    this.reader = null;
+    this.writer = null;
+    this.closed = false;
+    this._waiters = [];
+  }
+
+  async open() {
+    await this.port.open({ baudRate: 115200, dataBits: 8, stopBits: 1, parity: "none", bufferSize: 16384 });
+    this.writer = this.port.writable.getWriter();
+    this.reader = this.port.readable.getReader();
+    this._pump();
+  }
+
+  async _pump() {
+    try {
+      while (!this.closed) {
+        const { value, done } = await this.reader.read();
+        if (done) break;
+        if (value && value.length) {
+          const next = new Uint8Array(this.buf.length + value.length);
+          next.set(this.buf, 0);
+          next.set(value, this.buf.length);
+          this.buf = next;
+          const ws = this._waiters.splice(0);
+          for (const fn of ws) fn();
+        }
+      }
+    } catch (_) {
+    } finally {
+      this.closed = true;
+      const ws = this._waiters.splice(0);
+      for (const fn of ws) fn();
+    }
+  }
+
+  clearRx() { this.buf = new Uint8Array(0); }
+
+  async write(u8) {
+    await this.writer.write(u8);
+  }
+
+  async readExact(n, timeoutMs = 4000) {
+    const deadline = performance.now() + timeoutMs;
+    while (this.buf.length < n) {
+      if (this.closed) break;
+      const rem = deadline - performance.now();
+      if (rem <= 0) break;
+      await new Promise(res => {
+        const t = setTimeout(res, rem);
+        this._waiters.push(() => { clearTimeout(t); res(); });
+      });
+    }
+    const take = Math.min(n, this.buf.length);
+    const out = this.buf.slice(0, take);
+    this.buf = this.buf.slice(take);
+    return out;
+  }
+
+  async readAvail(waitMs = 300) {
+    await new Promise(r => setTimeout(r, waitMs));
+    const out = this.buf;
+    this.buf = new Uint8Array(0);
+    return out;
+  }
+
+  async close() {
+    this.closed = true;
+    try { if (this.reader) await this.reader.cancel(); } catch (_) {}
+    try { if (this.reader) this.reader.releaseLock(); } catch (_) {}
+    try { if (this.writer) this.writer.releaseLock(); } catch (_) {}
+    try { await this.port.close(); } catch (_) {}
+  }
+}
+
+function u32le(v) {
+  const b = new Uint8Array(4);
+  new DataView(b.buffer).setUint32(0, v >>> 0, true);
+  return b;
+}
+
+// ---------------- Debug channel (D0/D2) & Selfflash (SF) helpers ----------------
+async function dbgPeek(link, addr, n) {
+  const out = new Uint8Array(n);
+  let pos = 0;
+  while (pos < n) {
+    const k = Math.min(240, n - pos);
+    const req = new Uint8Array(8);
+    req[0] = 0xD0; req[1] = 0x64; req[2] = k; req[3] = 0;
+    new DataView(req.buffer).setUint32(4, (addr + pos) >>> 0, true);
+    await link.write(req);
+    const r = await link.readExact(5 + k, 2000);
+    if (r.length !== 5 + k || r[0] !== 0xD0 || r[1] !== k) {
+      throw new Error("Debug peek failed at 0x" + (addr + pos).toString(16));
+    }
+    let sum = 0;
+    for (let i = 0; i < 4 + k; i++) sum = (sum + r[i]) & 0xFF;
+    if (sum !== r[4 + k]) throw new Error("Debug peek checksum error");
+    out.set(r.subarray(4, 4 + k), pos);
+    pos += k;
+  }
+  return out;
+}
+
+async function dbgCallNoReply(link, fn) {
+  const req = new Uint8Array(24);
+  req[0] = 0xD2; req[1] = 0x64; req[2] = 0; req[3] = 0;
+  new DataView(req.buffer).setUint32(4, fn >>> 0, true);
+  await link.write(req);
+}
+
+async function sfCmd(link, opChar, a = 0, x = 0, timeoutMs = 5000) {
+  const req = new Uint8Array(12);
+  req[0] = 0x53; req[1] = 0x46; req[2] = opChar.charCodeAt(0); req[3] = 0;
+  const dv = new DataView(req.buffer);
+  dv.setUint32(4, a >>> 0, true);
+  dv.setUint32(8, x >>> 0, true);
+  await link.write(req);
+  const r = await link.readExact(12, timeoutMs);
+  if (r.length !== 12 || r[0] !== 0x53 || r[1] !== 0x46) {
+    throw new Error("Bad selfflash reply to '" + opChar + "' (" + r.length + " bytes)");
+  }
+  const rop = String.fromCharCode(r[2]);
+  if (rop !== opChar) {
+    throw new Error("Unexpected selfflash reply '" + rop + "' for '" + opChar + "'");
+  }
+  const rv = new DataView(r.buffer);
+  return { st: r[3], a: rv.getUint32(4, true), v: rv.getUint32(8, true) };
+}
+
+async function sfWriteBlock(link, addr, block4k) {
+  const c = crc32(block4k);
+  const r1 = await sfCmd(link, "B", addr, c, 5000);
+  if (r1.st !== 0) throw new Error("Block 0x" + addr.toString(16) + " refused (status " + r1.st + ")");
+  // Write in 64-byte chunks (USB FS bulk EP3 max packet size) for clean Web Serial flow
+  for (let off = 0; off < block4k.length; off += 64) {
+    await link.write(block4k.subarray(off, off + 64));
+  }
+  const r = await link.readExact(12, 8000);
+  if (r.length !== 12 || r[0] !== 0x53 || r[1] !== 0x46 || r[2] !== 0x44) {
+    throw new Error("No write-done reply for block 0x" + addr.toString(16));
+  }
+  const rv = new DataView(r.buffer);
+  const st = r[3], ra = rv.getUint32(4, true), err = rv.getUint32(8, true);
+  if (st !== 0 || ra !== addr) {
+    throw new Error("Block 0x" + addr.toString(16) + " failed (status=" + st + " err=0x" + err.toString(16) + ")");
+  }
+}
+
+async function runSelfFlash(link, img, alreadyInFlasher) {
+  // Verify image fits strictly below FL_HI (0x080F5000) so app-managed 0x080F5800 block is never touched
+  const sfLen = FL_HI - APP_BASE;
+  for (let i = sfLen; i < img.cdd.length; i++) {
+    if (img.cdd[i] !== 0xFF) {
+      throw new Error("Image has non-0xFF data at 0x080F5000+; use Force Bootloader Mode (PTT+PF3) instead.");
+    }
+  }
+  const padded = new Uint8Array(sfLen).fill(0xFF);
+  padded.set(img.cdd.subarray(0, Math.min(img.cdd.length, sfLen)), 0);
+
+  if (!alreadyInFlasher) {
+    const spBytes = await dbgPeek(link, APP_BASE, 4);
+    const radioSp = new DataView(spBytes.buffer).getUint32(0, true);
+    if (radioSp !== img.sp) {
+      throw new Error(
+        "MODEL MISMATCH REFUSED! Radio SP=0x" + radioSp.toString(16) +
+        ", firmware SP=0x" + img.sp.toString(16) + " (" + img.model + ")."
+      );
+    }
+    const tx = (await dbgPeek(link, 0x200001B1, 1))[0];
+    if (tx !== 0) throw new Error("Radio is currently transmitting — refused!");
+
+    // Verify USB endpoint layout expected by flasher.c
+    const ep1 = new DataView((await dbgPeek(link, 0x40005C04, 4)).buffer).getUint32(0, true);
+    const ep3 = new DataView((await dbgPeek(link, 0x40005C0C, 4)).buffer).getUint32(0, true);
+    const bt  = new DataView((await dbgPeek(link, 0x40005C50, 4)).buffer).getUint32(0, true) & 0xFFF8;
+    const pma1 = new DataView((await dbgPeek(link, 0x40006000 + 2 * (bt + 8), 2)).buffer).getUint16(0, true);
+    const pma3 = new DataView((await dbgPeek(link, 0x40006000 + 2 * (bt + 28), 2)).buffer).getUint16(0, true);
+    if ((ep1 & 0x60F) !== 1 || (ep3 & 0x60F) !== 3 || pma1 >= 0x200 || pma3 >= 0x200) {
+      throw new Error("Unexpected USB EP layout (EP1R=0x" + ep1.toString(16) + " EP3R=0x" + ep3.toString(16) + ")");
+    }
+
+    // Locate selfflash mod in D878MODS table at 0x080E7800
+    const hdr = await dbgPeek(link, 0x080E7800, 16);
+    if (String.fromCharCode(...hdr.slice(0, 8)) !== "D878MODS") {
+      throw new Error("Running firmware has no D878MODS table — use Bootloader Mode (PTT+PF3).");
+    }
+    const nMods = new DataView(hdr.buffer).getUint16(10, true);
+    const tbl = await dbgPeek(link, 0x080E7810, 32 * nMods);
+    let sfCode = 0;
+    for (let i = 0; i < nMods; i++) {
+      const nm = String.fromCharCode(...tbl.slice(32 * i, 32 * i + 12)).replace(/\0.*/, "");
+      if (nm === "selfflash") {
+        sfCode = new DataView(tbl.buffer, 32 * i, 32).getUint32(16, true);
+        break;
+      }
+    }
+    if (!sfCode) throw new Error("Running firmware has no selfflash mod — use Bootloader Mode (PTT+PF3).");
+
+    logFlash("Starting buttonless RAM flasher (selfflash @ 0x" + sfCode.toString(16) + ")...");
+    await dbgCallNoReply(link, (sfCode | 1) >>> 0);
+    await new Promise(r => setTimeout(r, 180));
+    link.clearRx();
+  } else {
+    logFlash("Resuming already-running RAM flasher...");
+  }
+
+  const ping = await sfCmd(link, "P");
+  if (ping.v !== 1) throw new Error("Unexpected flasher version " + ping.v);
+  logFlash("Flasher v" + ping.v + " ready (entry 0x" + ping.a.toString(16) + ")");
+
+  const totalBlocks = sfLen / BLOCK;
+  const forceAll = forceAllChk.checked;
+  let written = 0, skipped = 0;
+  const t0 = performance.now();
+
+  for (let i = 0; i < totalBlocks; i++) {
+    const addr = APP_BASE + i * BLOCK;
+    const blk = padded.subarray(i * BLOCK, (i + 1) * BLOCK);
+    const wantCrc = crc32(blk);
+    if (!forceAll) {
+      const cur = await sfCmd(link, "C", addr);
+      if (cur.v === wantCrc) {
+        skipped++;
+        if ((i & 7) === 0 || i === totalBlocks - 1) {
+          setProgress(((i + 1) / totalBlocks) * 85, "Checking/flashing " + (i + 1) + "/" + totalBlocks + " (" + written + " written)");
+        }
+        continue;
+      }
+    }
+    await sfWriteBlock(link, addr, blk);
+    written++;
+    setProgress(((i + 1) / totalBlocks) * 85, "Writing block " + (i + 1) + "/" + totalBlocks + " (" + written + " written)");
+  }
+  logFlash("Wrote " + written + " blocks, skipped " + skipped + " unchanged (" + ((performance.now() - t0) / 1000).toFixed(1) + " s)");
+
+  logFlash("Verifying all " + totalBlocks + " blocks by CRC32...");
+  const bad = [];
+  for (let i = 0; i < totalBlocks; i++) {
+    const addr = APP_BASE + i * BLOCK;
+    const blk = padded.subarray(i * BLOCK, (i + 1) * BLOCK);
+    const cur = await sfCmd(link, "C", addr);
+    if (cur.v !== crc32(blk)) bad.push("0x" + addr.toString(16));
+    if ((i & 15) === 0 || i === totalBlocks - 1) {
+      setProgress(85 + ((i + 1) / totalBlocks) * 15, "Verifying " + (i + 1) + "/" + totalBlocks);
+    }
+  }
+  if (bad.length) {
+    throw new Error("VERIFY FAILED at " + bad.slice(0, 6).join(", ") + " — flasher is still running, click Flash again (do not power off)!");
+  }
+  logFlash("ALL " + totalBlocks + " BLOCKS VERIFIED OK! Rebooting radio...");
+  await sfCmd(link, "X");
+  setProgress(100, "Done! Radio rebooting...");
+}
+
+// ---------------- Stock Bootloader Flash (PTT + PF3) ----------------
+async function runBootFlash(link, img, ident) {
+  const modelStr = String.fromCharCode(...ident.slice(1, 7));
+  const hwStr = String.fromCharCode(...ident.slice(9, 13));
+  logFlash("Bootloader connected: " + modelStr + " " + hwStr);
+  if (modelStr !== "D878UV" || hwStr !== "V100") {
+    throw new Error("Unexpected bootloader identity: " + modelStr + " / " + hwStr);
+  }
+  const padLen = (img.cdd.length + 31) & ~31;
+  const data = new Uint8Array(padLen);
+  data.set(img.cdd, 0);
+  const totalPkts = padLen / 32;
+  const t0 = performance.now();
+  logFlash("Uploading " + padLen.toLocaleString() + " bytes (" + totalPkts.toLocaleString() + " packets)...");
+
+  const pkt = new Uint8Array(40);
+  const dv = new DataView(pkt.buffer);
+  pkt[0] = 0x01;
+  pkt[39] = 0x06;
+
+  for (let off = 0, n = 0; off < padLen; off += 32, n++) {
+    const addr = (APP_BASE + off) >>> 0;
+    dv.setUint32(1, addr, true);
+    pkt.set(data.subarray(off, off + 32), 5);
+    let sum = 0;
+    for (let i = 1; i < 37; i++) sum = (sum + pkt[i]) & 0xFFFF;
+    dv.setUint16(37, sum, true);
+
+    let acked = false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await link.write(pkt);
+      const r = await link.readExact(1, 2000);
+      if (r.length === 1 && r[0] === 0x06) { acked = true; break; }
+    }
+    if (!acked) {
+      throw new Error("Block 0x" + addr.toString(16) + " not ACKed — power-cycle holding PTT+PF3 and retry.");
+    }
+    if ((n & 127) === 0 || n === totalPkts - 1) {
+      const pct = ((n + 1) / totalPkts) * 100;
+      const el = (performance.now() - t0) / 1000;
+      const eta = el > 1 ? Math.max(0, (el / (pct / 100)) - el) : 0;
+      setProgress(pct, pct.toFixed(1) + "% — " + el.toFixed(0) + "s" + (eta > 1 ? " (ETA " + eta.toFixed(0) + "s)" : ""));
+    }
+  }
+
+  await link.write(new Uint8Array([0x18]));
+  const endAck = await link.readExact(1, 5000);
+  if (endAck.length !== 1 || endAck[0] !== 0x06) {
+    throw new Error("Close command (0x18) not ACKed");
+  }
+  logFlash("Upload complete in " + ((performance.now() - t0) / 1000).toFixed(1) + " s! Radio will reboot now (power-cycle if it doesn't restart automatically).");
+  setProgress(100, "Bootloader flash complete!");
+}
+
+// ---------------- Main Flash Button Orchestrator ----------------
+async function flashRadio() {
+  if (!readyImage) return;
+  flashBtn.disabled = true;
+  flashLog.textContent = "";
+  setProgress(0, "Select AnyTone USB port...");
+  let link = null;
+  try {
+    const port = await navigator.serial.requestPort({
+      filters: [{ usbVendorId: 0x28e9, usbProductId: 0x018a }]
+    });
+    link = new SerialLink(port);
+    await link.open();
+    logFlash("Serial port opened (115200 8N1). Probing radio...");
+
+    // Probe order matches tools/flash.py: safe debug peek first, then bootloader UPDATE+02
+    link.clearRx();
+    await link.write(new Uint8Array([0xD0, 0x64, 4, 0, 0x00, 0x40, 0x00, 0x08]));
+    const probe = await link.readAvail(350);
+
+    let how = null;
+    if (probe.length >= 3 && probe[0] === 0x53 && probe[1] === 0x46 && probe[2] === 0x3F) {
+      how = "flasher";
+    } else if (probe.length >= 9 && probe[0] === 0xD0 && probe[1] === 4) {
+      how = "app";
+    } else {
+      // Try bootloader handshake: UPDATE -> 0x06, 0x02 -> >=13B ident
+      link.clearRx();
+      await link.write(new TextEncoder().encode("UPDATE"));
+      const ack = await link.readExact(1, 1000);
+      if (ack.length === 1 && ack[0] === 0x06) {
+        await link.write(new Uint8Array([0x02]));
+        const ident = await link.readAvail(400);
+        if (ident.length >= 13) how = { boot: ident };
+      }
+    }
+
+    if (!forceBootChk.checked && (how === "flasher" || how === "app")) {
+      logFlash(how === "flasher" ? "Detected running RAM flasher." : "Detected HXZ/kitchen app with debug channel.");
+      await runSelfFlash(link, readyImage, how === "flasher");
+    } else if (how && how.boot) {
+      await runBootFlash(link, readyImage, how.boot);
+    } else if (how === "app" && forceBootChk.checked) {
+      throw new Error("Radio is running normally, but Force Bootloader Mode is checked. Power OFF, hold PTT + PF3 while turning ON (red LED blinking), then click Flash again.");
+    } else {
+      throw new Error("Radio did not answer debug channel or bootloader. For first flash / stock firmware: power OFF, hold PTT + PF3 while turning ON until the red LED blinks, then click Flash again.");
+    }
+  } catch (e) {
+    if (e && e.name === "NotFoundError") {
+      logFlash("Port selection cancelled.");
+      progWrap.style.display = "none";
+    } else {
+      logFlash("ERROR: " + (e.message || e));
+      setProgress(0, "Failed — see log below");
+    }
+  } finally {
+    if (link) await link.close();
+    flashBtn.disabled = !readyImage;
+  }
+}
+
+// ---------------- Wire up UI events ----------------
+releaseSelect.addEventListener("change", updateReleaseMeta);
+patchPickBtn.addEventListener("click", e => { e.stopPropagation(); patchInput.click(); });
+patchDrop.addEventListener("click", () => patchInput.click());
+patchInput.addEventListener("change", () => { if (patchInput.files[0]) handlePatchFile(patchInput.files[0]); });
+patchDrop.addEventListener("dragover", e => { e.preventDefault(); patchDrop.classList.add("drag"); });
+patchDrop.addEventListener("dragleave", () => patchDrop.classList.remove("drag"));
+patchDrop.addEventListener("drop", e => { e.preventDefault(); patchDrop.classList.remove("drag"); if (e.dataTransfer.files[0]) handlePatchFile(e.dataTransfer.files[0]); });
+
+pickBtn.addEventListener("click", e => { e.stopPropagation(); fileInput.click(); });
 dropzone.addEventListener("click", () => fileInput.click());
-fileInput.addEventListener("change", () => { if (fileInput.files[0]) handleFile(fileInput.files[0]); });
-dropzone.addEventListener("dragover", (e) => { e.preventDefault(); dropzone.classList.add("drag"); });
+fileInput.addEventListener("change", () => { if (fileInput.files[0]) handleMainFile(fileInput.files[0]); });
+dropzone.addEventListener("dragover", e => { e.preventDefault(); dropzone.classList.add("drag"); });
 dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag"));
-dropzone.addEventListener("drop", (e) => {
-  e.preventDefault();
-  dropzone.classList.remove("drag");
-  if (e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]);
-});
-dlZipBtn.addEventListener("click", () => {
-  if (lastOutput) downloadBlob(lastOutput.zip, lastOutput.cfg.zipName, "application/zip");
-});
-dlCddBtn.addEventListener("click", () => {
-  if (lastOutput) downloadBlob(lastOutput.cdd, lastOutput.cfg.stem + ".CDD", "application/octet-stream");
-});
+dropzone.addEventListener("drop", e => { e.preventDefault(); dropzone.classList.remove("drag"); if (e.dataTransfer.files[0]) handleMainFile(e.dataTransfer.files[0]); });
+
+dlZipBtn.addEventListener("click", () => { if (readyImage) downloadBlob(readyImage.zip, readyImage.zipName, "application/zip"); });
+dlCddBtn.addEventListener("click", () => { if (readyImage) downloadBlob(readyImage.cdd, readyImage.stem + ".CDD", "application/octet-stream"); });
+flashBtn.addEventListener("click", flashRadio);
+
+loadReleases();
 </script>
 </body>
 </html>

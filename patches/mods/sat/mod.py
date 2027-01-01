@@ -11,6 +11,7 @@ from unicorn.arm_const import UC_ARM_REG_SP
 NAME = "sat"
 VERSION = 1
 RAM = 624                         # compact struct sat_state (cur_ctx & menu items share a union); fits UV & UVII
+CFLAGS = ["-Oz"]                  # keeps full 12-mod UVII (+snake) and UV images cleanly below selfflash FL_HI 0x080F5000
 SOURCES = ["sat.c"]
 HOOKS = [
     dict(site=0x080452A8, orig="fff73eff", asm="bl {sat_menu_count}", next="sat_next_menu_count", stock="menu_top_hide_count",

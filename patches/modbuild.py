@@ -144,7 +144,7 @@ def compile_mod(m, tmp, hw_aprs=False):
         m.prebuild(gen)
     for src in m.SOURCES:
         o = Path(tmp) / (m.NAME + "_" + Path(src).stem + ".o")
-        subprocess.run(["clang", *CFLAGS, "-I", str(MODS), "-I", str(gen), "-DMOD_RAM_SIZE=%du" % m.RAM,
+        subprocess.run(["clang", *CFLAGS, *getattr(m, "CFLAGS", []), "-I", str(MODS), "-I", str(gen), "-DMOD_RAM_SIZE=%du" % m.RAM,
                         "-DMOD_BOOT_RAM_SIZE=%du" % boot_len(m), "-DHW_APRS=%d" % hw_aprs, "-c", str(m.DIR / src), "-o", str(o)], check=True)
         objs.append(o)
     if len(objs) != 1:
