@@ -11,11 +11,11 @@ KISS TNC on USB (`tools/kiss.py`) and wireless BLE (`tools/bt_kiss.py`, stock `E
 | 0x08081158 | `usb_pc_link_step` → `usb_cdc_rx_arm` | In TNC mode consume the packet as KISS, zero `usb_rx_pending_len` (no CPS dispatch), re-arm only when the decoder has room → host NAK flow control. `usb_rx_done` stays 1 so stock re-calls the hook every loop |
 | 0x080813E4 | p3 → `radio_quiesce_for_pc` | 10 ms tick: KISS out ≤63 B/packet via `usb_ep_tx_start` (no ZLP; first packet copied at once) + CSMA/TX state machine |
 | 0x0806ED56 | `aprs_tx_frame_prepare` → `aprs_build_tx_frame` | our frame when keyed |
-| 0x0807518E | `bt_rx_line_at_byte` → `bt_parse_at_response` | chainable (IRQ): in TNC mode copy `+DATA:00,<len>\r\n<payload>` BLE `0xFFE3` bytes into `bt_in[]` ring, then let stock clean up |
+| 0x08075176 / 0x0807518E | `bt_rx_line_at_byte` → `bt_parse_at_response` | chainable (IRQ): track `+CONN`/`+DISC`/`+BTOFF`/`+READY` for BLE badge state and copy `+DATA:00,<len>\r\n<payload>` BLE `0xFFE3` bytes into `bt_in[]` ring in TNC mode |
 | 0x080452A8 | `menu_L1_show` → `menu_top_hide_count` | chainable: +1 top-menu row (`my_vis`/`my_id` dynamic) in a RAM copy of `list_items` |
 | 0x08045A50 | `menu_L1_enter` → `menu_goto_node` | toggle mode; redraw event 0x607E5 |
 | 0x08038C0A / 0x08038C34 | `menu_icon_row` | icon slot 11/12 is erased SPI flash: paint our 16×16 after the stock draw |
-| 0x0803F8D8 | `paint_standby` → `status_bar_paint` | red "TNC" at x 0x58–0x6F |
+| 0x0803F8D8 | `paint_standby` → `status_bar_paint` | wipe full BT/P icon box (`x=0x56..0x76, y=0..13`) and draw `TNC` (solid red if BT off, flashing blue if BT on waiting, solid blue when BLE connected) |
 
 ## Mode and TX
 - `tnc_mode_apply` runs in p3 only; menu and `kiss.py on` just post `req`. It turns dual watch off and clears main channel mode bits (RAM), storing originals + on-flag in spare `radio_settings` 0x54–0x56 persisted with `settings_save_nand` → survives power cycles, re-applied 100 p3 loops after boot.

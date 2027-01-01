@@ -141,10 +141,9 @@ like stock APRS and land in the inbox: Menu → APRS → *Ana APRS Info*.
 
 ## KISS TNC
 
-Build the `tnc` mod into your image and flash it. It includes the APRS decoder, so leave `aprs_rx` out. A new last row appears in the
-main menu, **TNC Mode: Off** (with its own icon); press Enter to toggle it. While it's on, a red
-**TNC** shows in the top status row. Turning it on switches dual watch off and makes the main channel
-analog (a DMR channel or VFO keeps its frequency); turning it off puts both back exactly as they were.
+Build the `tnc` mod into your image and flash it. It includes the APRS decoder, so leave `aprs_rx` out. A new row appears in the
+main menu, **TNC Mode: Off** (with its own icon); press Enter to toggle it. While it's on, **TNC** shows in the top status row
+(replacing the Bluetooth icon area cleanly): **solid red** when Bluetooth is off (USB-only), **flashing blue** when Bluetooth is on and waiting for a client, and **solid blue** once a BLE KISS client connects. Turning it on switches dual watch off (the radio only has one receiver, so dual watch would drop incoming packets) and makes the main channel analog (a DMR channel or VFO keeps its frequency); turning it off puts both back exactly as they were.
 TNC mode survives power cycles: it's saved with the radio's settings and comes back on at power-up.
 
 While it's on, the USB serial port is a 1200 baud AFSK KISS TNC. Point any KISS application at

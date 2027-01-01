@@ -86,6 +86,7 @@ struct tnc {
     /* BLE KISS transport (ET12_AQQX service 0xFFE1: 0xFFE2 Notify / 0xFFE3 Write -> UART4 +DATA:00,) */
     uint8_t  usb_done, bt_done;             /* per-transport completion flags for current kraw[] frame */
     uint8_t  bt_kph, bt_pace;               /* BLE KISS outbound phase (0..2) and pacing countdown */
+    uint8_t  bt_conn, bt_blink;             /* BLE peer connected flag; last painted status-bar state */
     uint16_t bt_kpos;                       /* BLE KISS outbound cursor in kraw[] */
     volatile uint16_t bt_in_head;           /* UART4 IRQ producer index into bt_in[] */
     volatile uint16_t bt_in_tail;           /* task_p3 consumer index into bt_in[] */
@@ -451,20 +452,31 @@ static void bt_drain(struct tnc *t)
 }
 
 /* Chained UART4 RX hook (IRQ context: bt_rx_line_at_byte -> bt_parse_at_response):
- * When TNC mode is on and a complete "+DATA:00,<len>\r\n<payload>" arrives from BLE 0xFFE3,
- * copy the raw binary bytes into bt_in[] for task_p3, then let stock clean up bt_rxbuf. */
+ * Tracks BT/BLE connect/disconnect lines (+CONN / +DISC / +BTOFF / +READY) and, when TNC mode is on
+ * and a complete "+DATA:00,<len>\r\n<payload>" arrives from BLE 0xFFE3, copies the raw binary bytes
+ * into bt_in[] for task_p3, then lets stock clean up bt_rxbuf. */
+static int bt_pfx(const char *p, uint32_t plen, uint32_t len)
+{
+    if (len < plen)
+        return 0;
+    for (uint32_t i = 0; i < plen; i++)
+        if (bt_rxbuf[i] != (uint8_t)p[i])
+            return 0;
+    return 1;
+}
+
 void tnc_next_bt_rx(void);
 void tnc_bt_rx(void)
 {
     struct tnc *t = TN;
-    if (t->magic == TMAGIC && t->on) {
+    if (t->magic == TMAGIC) {
         uint32_t len = bt_rx_len;
-        static const char pfx[] = "+DATA:00,";
-        int match = len >= 12u;
-        for (uint32_t i = 0; match && i < 9u; i++)
-            if (bt_rxbuf[i] != (uint8_t)pfx[i])
-                match = 0;
-        if (match) {
+        if (bt_pfx("+CONN", 5u, len)) {
+            t->bt_conn = 1u;
+        } else if (bt_pfx("+DISC", 5u, len) || bt_pfx("+BTOFF", 6u, len) || bt_pfx("+READY", 6u, len)) {
+            t->bt_conn = 0u;
+        } else if (t->on && bt_pfx("+DATA:00,", 9u, len) && len >= 12u) {
+            t->bt_conn = 1u;
             uint32_t pos = 9u, dlen = 0u;
             while (pos < len && bt_rxbuf[pos] >= '0' && bt_rxbuf[pos] <= '9')
                 dlen = dlen * 10u + (uint32_t)(bt_rxbuf[pos++] - '0');
@@ -574,6 +586,17 @@ void tnc_p3(void)
         t->req = 0;
         if (want != t->on)
             tnc_mode_apply(t, want, 0);
+    }
+    if (!bt_active())
+        t->bt_conn = 0u;
+    if (t->on && screen_id < 0x0D) {
+        uint8_t st = !bt_active() ? 1u : t->bt_conn ? 2u : (uint8_t)(3u + ((OSTime / 120u) & 1u));
+        if (st != t->bt_blink) {
+            t->bt_blink = st;
+            app_event_post(1u);             /* status-row-only redraw for BT state / waiting blink */
+        }
+    } else {
+        t->bt_blink = 0u;
     }
     bt_drain(t);
     kiss_out(t);
@@ -709,28 +732,40 @@ uint32_t tnc_icon(int x0, int y, int w, int h, int ix, int iy, uint32_t addr)
     return r;
 }
 
-/* paint_standby -> status_bar_paint: clear our label BEFORE stock paints (so stock icons at x 88..111
- * redraw cleanly on top), then draw red "TNC" while on. */
-#define LBL_X0 0x58u
-#define LBL_X1 0x6Fu
+/* paint_standby -> status_bar_paint: clear the full BT/P icon area (x 0x56..0x76, y 0..13) cleanly
+ * so no blue BT/P icon slivers poke out behind "TNC". Color encodes BT/BLE status:
+ *   - BT off:              solid red   (0xF800)
+ *   - BT on, waiting:      flashing blue (0x05FF / blank every ~0.6 s)
+ *   - BT on, connected:    solid blue  (0x05FF) */
+#define LBL_X0  0x56u
+#define LBL_X1  0x76u
+#define LBL_TX  0x58u
+#define LBL_TW  24
+#define C_RED   0xF800u
+#define C_BLUE  0x05FFu
 void tnc_status_bar(void)
 {
     struct tnc *t = T();
     if (screen_id < 0x0D && !t->on && t->shown) {
-        lcd_fill_rect_rounded(LBL_X0, 2, LBL_X1, 10, 0);
-        disp_dirty_bits |= 0xFFFFu;         /* force stock status_bar_paint to redraw any icon under x 88..111 */
+        lcd_fill_rect_rounded(LBL_X0, 0, LBL_X1, 13, 0);
+        disp_dirty_bits |= 0xFFFFu;         /* force stock status_bar_paint to redraw BT/P icons cleanly */
         t->shown = 0;
     }
     status_bar_paint();
     if (screen_id >= 0x0D)
         return;
     if (t->on) {
-        uint16_t fg = ui_fg_color, bg = ui_bg_color;
-        ui_fg_color = 0xF800;
-        ui_bg_color = 0;
-        lcd_draw_text(LBL_X0, 2, (int)(LBL_X1 - LBL_X0 + 1), 9, 10, "TNC", 0, 0xFF);
-        ui_fg_color = fg;
-        ui_bg_color = bg;
+        lcd_fill_rect_rounded(LBL_X0, 0, LBL_X1, 13, 0);   /* wipe underlying BT/P icons completely */
+        int bt = bt_active();
+        int show_txt = !bt || t->bt_conn || (((OSTime / 120u) & 1u) == 0u);
+        if (show_txt) {
+            uint16_t fg = ui_fg_color, bg = ui_bg_color;
+            ui_fg_color = bt ? C_BLUE : C_RED;
+            ui_bg_color = 0;
+            lcd_draw_text(LBL_TX, 2, LBL_TW, 9, 10, "TNC", 0, 0xFF);
+            ui_fg_color = fg;
+            ui_bg_color = bg;
+        }
         t->shown = 1;
     }
 }

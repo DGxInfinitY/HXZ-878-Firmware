@@ -415,6 +415,8 @@ public class KissBridgeService extends Service {
                     bleReady = true;
                     bleState = "Connected (" + radioName + ")";
                     log("READY: BLE 0xFFE1 active <-> TCP 127.0.0.1:" + tcpPort);
+                    // Silent KISS TXDELAY handshake (no RF TX) flips radio's TNC badge to solid blue
+                    enqueueBleTx(KissCodec.encode(0x01, new byte[]{(byte) 35}), false, null);
                     updateState();
                 } else {
                     log("ERR: CCCD write failed status=" + status);

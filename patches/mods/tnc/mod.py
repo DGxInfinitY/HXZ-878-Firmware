@@ -10,9 +10,9 @@ APRS = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(APRS)
 
 NAME = "tnc"
-VERSION = 2
-RAM = 2656
-RAM_HW_APRS = 1008                              # APRS board: no demodulator state + 256 B BLE KISS RX ring
+VERSION = 3
+RAM = 2664
+RAM_HW_APRS = 1016                              # APRS board: no demodulator state + 256 B BLE KISS RX ring
 SOURCES = ["tnc.c"]
 HOOKS = APRS.HOOKS + [
     dict(site=0x08081158, orig="17f054f9", asm="bl {tnc_rx_arm}",
@@ -21,6 +21,8 @@ HOOKS = APRS.HOOKS + [
          why="task_p3 loop -> radio_quiesce_for_pc (every 10 ms): KISS output (USB + BLE), CSMA + TX state machine"),
     dict(site=0x0806ED56, orig="fff787fb", asm="bl {tnc_prepare}",
          why="aprs_tx_frame_prepare -> aprs_build_tx_frame: our KISS frame instead of the stock one when keyed"),
+    dict(site=0x08075176, orig="fff795fc", asm="bl {tnc_bt_rx}", next="tnc_next_bt_rx", stock="bt_parse_at_response",
+         why="bt_rx_line_at_byte -> bt_parse_at_response: track +CONN/+DISC/+BTOFF/+READY for BLE status badge"),
     dict(site=0x0807518E, orig="fff789fc", asm="bl {tnc_bt_rx}", next="tnc_next_bt_rx", stock="bt_parse_at_response",
          why="bt_rx_line_at_byte -> bt_parse_at_response: intercept +DATA:00,<len> BLE KISS bytes in TNC mode"),
     dict(site=0x080452A8, orig="fff73eff", asm="bl {tnc_menu_count}", next="tnc_next_menu_count", stock="menu_top_hide_count",
@@ -363,21 +365,51 @@ def tx_and_rest(e, m, fw, s, posts, events, saves, arms, sent, REC, RS, ITEMS, c
     e.call(s["tnc_p3"])
     assert e.r8(t + 4) == 0 and e.r8(REC + 8) == 0x5C and e.r8(RS + 0x2D) == 1 and saves == ["settings"]
 
-    # --- status row: red TNC while on, erased once after
+    # --- status row: full BT/P icon wipe (0x56..0x76, y 0..13); red when BT off, flashing blue when BT on waiting,
+    #     solid blue when BLE connected (+CONN / +DATA:00,), cleared cleanly when TNC turns off
     drawn, fills = [], []
     e.stub(fw["status_bar_paint"], lambda e: None)
     e.stub(fw["lcd_draw_text"], lambda e: drawn.append((e.arg(0), e.read(e.r32(e.u.reg_read(UC_ARM_REG_SP) + 4), 4), e.r16(fw["ui_fg_color"]))))
-    e.stub(fw["lcd_fill_rect_rounded"], lambda e: fills.append((e.arg(0), e.arg(2))))
+    e.stub(fw["lcd_fill_rect_rounded"], lambda e: fills.append((e.arg(0), e.arg(1), e.arg(2), e.arg(3))))
     e.w8(fw["screen_id"], 0)
     e.w16(fw["ui_fg_color"], 0xFFFF)
+    e.w8(fw["bt_module_ok"], 0)
+    e.w8(RS + 0xB1, 0)
     e.call(s["tnc_status_bar"])
     assert not drawn and not fills, "off: nothing"
+    # BT off -> solid red TNC, underlying icon box wiped full height
     e.w8(t + 4, 1)
     e.call(s["tnc_status_bar"]); e.call(s["tnc_status_bar"])
     assert drawn == [(0x58, b"TNC\0", 0xF800)] * 2 and e.r16(fw["ui_fg_color"]) == 0xFFFF
+    assert fills == [(0x56, 0, 0x76, 13)] * 2, fills
+    # BT on, waiting -> flashing blue (OSTime 0 = blue, OSTime 120 = blank)
+    drawn.clear(); fills.clear()
+    e.w8(fw["bt_module_ok"], 1); e.w8(RS + 0xB1, 1)
+    e.w32(fw["OSTime"], 0)
+    e.call(s["tnc_status_bar"])
+    e.w32(fw["OSTime"], 120)
+    e.call(s["tnc_status_bar"])
+    assert drawn == [(0x58, b"TNC\0", 0x05FF)] and len(fills) == 2, (drawn, fills)
+    # +CONN -> solid blue even on odd blink phase; +DISC -> back to flashing
+    bt_parse = []
+    e.stub(fw["bt_parse_at_response"], lambda e: bt_parse.append(1))
+    e.write(fw["bt_rxbuf"], b"+CONN:00\r\n"); e.w8(fw["bt_rx_len"], 10)
+    e.call(s["tnc_bt_rx"])
+    drawn.clear()
+    e.w32(fw["OSTime"], 120)
+    e.call(s["tnc_status_bar"])
+    assert drawn == [(0x58, b"TNC\0", 0x05FF)], "connected must stay solid blue"
+    e.write(fw["bt_rxbuf"], b"+DISC:00\r\n"); e.w8(fw["bt_rx_len"], 10)
+    e.call(s["tnc_bt_rx"])
+    drawn.clear()
+    e.w32(fw["OSTime"], 120)
+    e.call(s["tnc_status_bar"])
+    assert not drawn, "disconnected must resume flashing"
+    # Turning TNC off wipes full icon box once
+    fills.clear()
     e.w8(t + 4, 0)
     e.call(s["tnc_status_bar"]); e.call(s["tnc_status_bar"])
-    assert fills == [(0x58, 0x6F)], fills
+    assert fills == [(0x56, 0, 0x76, 13)], fills
     e.write(fw["pc_buf"], b"\xd0d\x04\0")
     e.w32(fw["usb_rx_pending_len"], 8)
     arms.clear()
@@ -385,9 +417,9 @@ def tx_and_rest(e, m, fw, s, posts, events, saves, arms, sent, REC, RS, ITEMS, c
     assert arms == [fw["usb_cdc_handle"]] and e.r32(fw["usb_rx_pending_len"]) == 8, "TNC off: stock link untouched"
 
     # --- BLE KISS transport (service 0xFFE1: +DATA:00, RX and AT+DATA=00, TX, even with USB unplugged!)
-    bt_tx, bt_parse, sem_ops = bytearray(), [], []
+    bt_tx, sem_ops = bytearray(), []
+    bt_parse.clear()
     e.stub(fw["uart4_send_byte"], lambda e: bt_tx.append(e.arg(0) & 0xFF))
-    e.stub(fw["bt_parse_at_response"], lambda e: bt_parse.append(1))
     e.stub(fw["OSSemPend"], lambda e: sem_ops.append(("P", e.arg(0))) or e.w8(e.arg(2), 0))
     e.stub(fw["OSSemPost"], lambda e: sem_ops.append(("V", e.arg(0))) or 0)
     e.w32(fw["bt_uart4_tx_sem"], 0x2000BEEF)
